@@ -9704,7 +9704,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     return true;
   }
   function clearPath(x,z,u,v,r,avoidFire=false){
-    const n=Math.ceil(Math.hypot(u-x,v-z)/.32);
+    // Melee traces are narrower than a moving actor. A thin fence must
+    // intersect at least one sample even at point-blank range.
+    const n=Math.ceil(Math.hypot(u-x,v-z)/clamp(2*r,.1,.32));
     for(let i=1;i<=n;i++)if(!walkable(x+(u-x)*i/n,z+(v-z)*i/n,r,avoidFire))return false;
     return true;
   }
@@ -9853,6 +9855,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           if(dx>m||dx<-m||dz>m||dz<-m) continue;
           const d2=dx*dx+dz*dz;
           if(d2<m*m&&d2>1e-8){ const d=Math.sqrt(d2); x=c.x+dx/d*m; z=c.z+dz/d*m; }
+          else if(isNPC&&d2<=1e-8)x=c.x+m;
         }
       }
       for(const b of nearBoxes(x,z)){
@@ -19098,8 +19101,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const dx=x2-x1, dy=y2-y1, dz=z2-z1;
     const total=Math.hypot(dx,dy,dz);
     if(total<.6) return true;
-    const step=.4;
-    const startD=.35,endD=total-.25;
+    const step=total<5.5?.2:.4;
+    const startD=.25,endD=total-.25;
     for(let d_=startD; d_<endD; d_+=step){
       const t=d_/total;
       const px=x1+dx*t, py=y1+dy*t, pz=z1+dz*t;
