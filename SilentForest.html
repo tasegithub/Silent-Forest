@@ -6080,7 +6080,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
 
     const GFX_PRESETS={
    low:{n:"Performance",tier:0,dpr:1,shadow:512,shadows:false,exposure:1.06,fogK:1.12,shDist:32,drawFar:2300,aniso:2,texScale:.6,texRes:512,postFX:false},
-   medium:{n:"Balanced",tier:1,dpr:1.18,shadow:1024,shadows:true,exposure:1.01,fogK:.94,shDist:37,drawFar:2600,aniso:4,texScale:.68,texRes:1024,postFX:true},
+   medium:{n:"Balanced",tier:2,dpr:1.35,shadow:1536,shadows:true,exposure:1.01,fogK:.87,shDist:40,drawFar:2800,rt:true,aniso:8,texScale:.88,texRes:1024,postFX:true},
    ultra:{n:"Ultra",tier:3,dpr:2,shadow:coarse?2048:4096,shadows:true,exposure:1.01,fogK:.82,shDist:54,drawFar:3600,rt:true,aniso:16,texScale:1,texRes:2048,postFX:true}
   };
 
@@ -6658,7 +6658,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   let renderer;
   try { renderer = new THREE.WebGLRenderer({antialias:true, powerPreference:"high-performance"}); }
   catch(e){ overlayBox.innerHTML="<h1>Unable to Start</h1><p>Your browser could not initialize WebGL.</p>"; return; }
-  renderer.setSize(innerWidth,innerHeight);
+  renderer.setSize(innerWidth,innerHeight,false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -6685,7 +6685,32 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   );
   const lowMobile = coarse && !isFlagshipMobile;
   const deviceTier = isSoftwareGL ? "software" : (isFlagshipMobile ? "flagship-mobile" : (coarse ? "mobile" : "desktop"));
-  let _drsScale = 1.0, _emaMs = 16.6, _targetMs = 16.6, _drsTimer = 0, _refreshSamples = 0, _refreshMinDt = 1000;
+  let _drsScale=1, _emaMs=16.6, _targetMs=16.8, _refreshSamples=0, _fastFrames=0;
+  let drsMs=16.6, slowTime=0, stableTime=0;
+  const drsFloor=()=>settings.gfx==="ultra" && !coarse ? .84 : .76;
+  function updateFrameTiming(ms){
+    _emaMs+=(ms-_emaMs)*((ms>119 || isSoftwareGL) ? .15 : .08);
+    // Multiple fast samples avoid mistaking a single short frame for a 120 Hz display.
+    if(_refreshSamples<40){
+      _refreshSamples++;
+      if(ms<9.5)_fastFrames++;
+      if(_refreshSamples===40 && _fastFrames>=10)_targetMs=11.5;
+    }
+    if(!settings.autoDrs)return;
+    // Bound loading stalls and require sustained pressure before reallocating targets.
+    const sample=Math.min(ms,80);
+    drsMs+=(sample-drsMs)*.12;
+    slowTime=drsMs>_targetMs*1.18 ? slowTime+sample : 0;
+    stableTime=drsMs<_targetMs*1.04 ? stableTime+sample : 0;
+    const severe=drsMs>_targetMs*1.65;
+    let next=_drsScale;
+    if(slowTime>=(severe?600:1300)) next=Math.max(drsFloor(),next-(severe?.12:.06));
+    else if(stableTime>=4500) next=Math.min(1,next+.04);
+    if(next===_drsScale)return;
+    slowTime=stableTime=0;
+    _drsScale=+next.toFixed(2);
+    applyGraphicsPreset(true);
+  }
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x8eb1c4);
@@ -6915,7 +6940,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   moon.shadow.radius = 2.0;
   Object.assign(moon.shadow.camera,{left:-48,right:48,top:48,bottom:-48,near:1,far:220});
   scene.add(moon); scene.add(moon.target);
-  /* Lumini RTGI (Global Illumination: reflexie sol-coroană + rim atmosferic, active pe modul Ultra) */
+  /* Lumini RTGI (Global Illumination: reflexie sol-coroană + rim atmosferic, active pe Balanced și Ultra) */
   const rtBounceLight = new THREE.DirectionalLight(0x9cb87c, 0);
   scene.add(rtBounceLight); scene.add(rtBounceLight.target);
   const rtRimLight = new THREE.DirectionalLight(0xffe4be, 0);
@@ -7202,18 +7227,18 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         }
         /* HDR-safe ACES Filmic tone mapping fused with zero-halo AMD FidelityFX CAS */
         vec3 c = acesTone(rawC);
-        float slope=tier>2.5?ao*(1.-fog):1.;
-        vec3 bias=tier>2.5?rawC-srcCenter*slope:vec3(0.);
+        float slope=ao*(1.-fog);
+        vec3 bias=rawC-srcCenter*slope;
         if(uSharpness > 0.001){
           vec3 n = acesTone(texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb*slope+bias);
           vec3 s = acesTone(texture2D(tDiffuse, vUv - vec2(0.0, uTexel.y)).rgb*slope+bias);
           vec3 e = acesTone(texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.0)).rgb*slope+bias);
           vec3 w = acesTone(texture2D(tDiffuse, vUv - vec2(uTexel.x, 0.0)).rgb*slope+bias);
           float edge=max(length(n-s),length(e-w));
-          if(tier<1.5||mobileAA>.5){
+          if(tier<2.5||mobileAA>.5){
             vec3 pair=length(n-s)<length(e-w)?n+s:e+w;
             float smoothDir=1.-smoothstep(.25,.85,min(length(n-s),length(e-w))/max(.001,edge));
-            float aa=tier>2.5?.16*smoothDir:.37;
+            float aa=(tier>2.5?.16:.24)*smoothDir;
             c=mix(c,pair*.5,aa*smoothstep(.18,.82,edge));
           }
           vec3 mn = min(c, min(min(n, s), min(e, w)));
@@ -7243,16 +7268,14 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   };
   function initPostFX(){
     try {
-      const dpr = renderer.getPixelRatio();
-      const rtW = Math.max(1, Math.floor(innerWidth * dpr));
-      const rtH = Math.max(1, Math.floor(innerHeight * dpr));
+      const rtW = canvas.width, rtH = canvas.height;
       const rtSamples=0;
       const rt = new THREE.WebGLRenderTarget(rtW, rtH, {
         type: renderer.extensions.has("EXT_color_buffer_float")?THREE.HalfFloatType:THREE.UnsignedByteType, depthTexture:new THREE.DepthTexture(rtW,rtH), samples:rtSamples
       });
       composer = new EffectComposer(renderer, rt);eye=metering();
-      composer.setPixelRatio(dpr);
-      composer.setSize(innerWidth, innerHeight);
+      // All passes use physical pixels. Fractional DPR is handled by the renderer only.
+      composer.setPixelRatio(1);
       const _rPass = new RenderPass(scene, camera);
       const _origRP = _rPass.render.bind(_rPass);
       _rPass.render = function(r, w, rd, dt, ma){
@@ -7262,23 +7285,26 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         const u=finalPass.uniforms;
         u.clipRange.value.set(camera.near,camera.far);
         u.origin.value.copy(camera.position);u.clipToWorld.value.multiplyMatrices(camera.matrixWorld,camera.projectionMatrixInverse);
-        u.air.value.copy(scene.fog.color);u.tier.value=GFX_PRESETS[settings.gfx].tier;
-        u.haze.value=S.inBunker||S.underwater?0:(u.tier.value===3?.00135:.0027)+S.fog*.015+S.rain*.003;
+        u.air.value.copy(scene.fog.color);
+        const tier=GFX_PRESETS[settings.gfx].tier;
+        // Keep Ultra lighting and fog density, trim AO and mist samples under load.
+        u.tier.value=coarse && tier===3 && _drsScale<.9 ? 2 : tier;
+        u.haze.value=S.inBunker||S.underwater?0:(tier===3?.00135:.00165)+S.fog*.015+S.rain*.003;
         eye(r,rd);
       };
       composer.addPass(_rPass);
       /* Quarter-res UnrealBloomPass saves 75% bloom fillrate with smoother cinematic halos */
       const bW = Math.max(1, rtW >> 2), bH = Math.max(1, rtH >> 2);
       bloomPass = new UnrealBloomPass(new THREE.Vector2(bW, bH), 0.14, 0.36, 1.28);
+      const resizeBloom = bloomPass.setSize.bind(bloomPass);
+      bloomPass.setSize = (w,h)=>resizeBloom(Math.max(1,w>>2),Math.max(1,h>>2));
       composer.addPass(bloomPass);
-      if (bloomPass.setSize) bloomPass.setSize(bW, bH);
       if (!coarse) {
         smaaPass = new SMAAPass(rtW, rtH);
         
       }
       finalPass = new ShaderPass(CinematicFinalShader);
       finalPass.uniforms.uTexel.value.set(1.0 / rtW, 1.0 / rtH);
-      finalPass.uniforms.uSharpness.value = (settings.gfx === "ultra") ? 0.79 : 0.18;
       finalPass.uniforms.uExposure.value = (GFX_PRESETS[settings.gfx] || GFX_PRESETS.ultra).exposure || 1.04;
       composer.addPass(finalPass);if(smaaPass)composer.addPass(smaaPass);
       gradePass = finalPass;
@@ -7294,16 +7320,10 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   }
   function resizePostFX(){
     if (!composer) return;
-    const dpr = renderer.getPixelRatio();
-    const rtW = Math.max(1, Math.floor(innerWidth * dpr));
-    const rtH = Math.max(1, Math.floor(innerHeight * dpr));
-    composer.setPixelRatio(dpr);
-    composer.setSize(innerWidth, innerHeight);
-    const bW = Math.max(1, rtW >> 2), bH = Math.max(1, rtH >> 2);
-    if (bloomPass && bloomPass.setSize) bloomPass.setSize(bW, bH);
-    else if (bloomPass && bloomPass.resolution) bloomPass.resolution.set(bW, bH);
-    if (smaaPass && smaaPass.setSize) smaaPass.setSize(rtW, rtH);
-    if (finalPass && finalPass.uniforms && finalPass.uniforms.uTexel) finalPass.uniforms.uTexel.value.set(1.0 / rtW, 1.0 / rtH);
+    const w=canvas.width,h=canvas.height;
+    if(composer.renderTarget1.width===w && composer.renderTarget1.height===h)return;
+    composer.setSize(w,h);
+    finalPass.uniforms.uTexel.value.set(1/w,1/h);
   }
   function updatePostFXMood(nightK, dusk){
     if (!finalPass || !bloomPass) return;
@@ -7343,14 +7363,30 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       bloomPass.strength = 0.12; bloomPass.radius = 0.32; bloomPass.threshold = 1.38;
     }
   }
+  let deferredSunShadow=false;
+  const lastSunTarget=new THREE.Vector3();
+  function scheduleSunShadow(reflected){
+    if(!coarse || isSoftwareGL || settings.gfx!=="ultra")return;
+    // Spread the two most expensive passes over adjacent frames when possible.
+    // Refresh immediately after a camera cut, a light change, or a skipped frame.
+    const shadow=renderer.shadowMap;
+    const canDefer=sun.castShadow && sun.shadow.map && !shadow.needsUpdate &&
+      !deferredSunShadow && lastSunTarget.distanceToSquared(sun.target.position)<4;
+    deferredSunShadow=!!canDefer && (reflected || _drsScale<.9);
+    shadow.autoUpdate=!deferredSunShadow;
+    if(!sun.castShadow)lastSunTarget.setScalar(Infinity);
+    else if(!deferredSunShadow)lastSunTarget.copy(sun.target.position);
+  }
   function renderFrame(){
     updateForestLOD();
     const usePost = composerActive && composer && (GFX_PRESETS[settings.gfx]||GFX_PRESETS.medium).postFX !== false;
     skyU.uPostOn.value = usePost ? 1.0 : 0.0;
     waterU.uPostOn.value = usePost ? 1.0 : 0.0;
     if(cullGround)cullGround();
-    reflectLake();if (usePost) {
-      if(smaaPass)smaaPass.enabled=GFX_PRESETS[settings.gfx].tier>=2;
+    const reflected=reflectLake();
+    scheduleSunShadow(reflected);
+    if (usePost) {
+      if(smaaPass)smaaPass.enabled=GFX_PRESETS[settings.gfx].tier===3;
       composer.render();
     } else {
       renderer.render(scene, camera);
@@ -7363,22 +7399,30 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     const p=GFX_PRESETS[settings.gfx]||GFX_PRESETS.medium;
     const maxTex=(renderer.capabilities&&renderer.capabilities.maxTextureSize)||4096;
     const maxSafeDpr=Math.max(1, Math.min(4.0, (maxTex*0.96)/Math.max(innerWidth, innerHeight, 1)));
-    const maxPixels=p.tier===0?950000:p.tier===1?1500000:isFlagshipMobile?3700000:coarse?2500000:5500000;
+    const maxPixels=p.tier===0 ? 950000 :
+      p.tier===2 ? (lowMobile ? 1500000 : 1850000) :
+      isFlagshipMobile ? 3000000 : coarse ? 2250000 : 5500000;
     const budgetDpr=Math.sqrt(maxPixels/Math.max(1, innerWidth*innerHeight));
     if(!settings.autoDrs)_drsScale=1;
-    else if(p.tier===3)_drsScale=Math.max(.86,_drsScale);
+    else _drsScale=Math.max(drsFloor(),_drsScale);
+    if(!resizeOnly){ slowTime=stableTime=0; drsMs=_targetMs; }
     let targetDpr=Math.min(p.dpr, maxSafeDpr, budgetDpr);
     if(isSoftwareGL) targetDpr=Math.min(targetDpr,p.tier===0?.76:1);
     targetDpr*=_drsScale;
     targetDpr=Math.max(.35,targetDpr);
-    renderer.setPixelRatio(targetDpr);
-    renderer.setSize(innerWidth, innerHeight);
-    resizePostFX();
-    if(resizeOnly===true)return;
-    if(finalPass && finalPass.uniforms && finalPass.uniforms.uSharpness){
-      finalPass.uniforms.uSharpness.value = (settings.gfx === "ultra") ? 0.79 : 0.18;
+    // Three floors the drawing buffer but rounds the screen viewport. A one-pixel
+    // difference duplicates a middle depth row/column in the contact shadow pass.
+    if(targetDpr!==renderer.getPixelRatio() || canvas.width!==Math.floor(innerWidth*targetDpr) ||
+       canvas.height!==Math.floor(innerHeight*targetDpr)){
+      renderer.setDrawingBufferSize(innerWidth,innerHeight,targetDpr);
+      renderer.setViewport(0,0,canvas.width/targetDpr,canvas.height/targetDpr);
+      resizePostFX();
+    }
+    if(finalPass){
+      finalPass.uniforms.uSharpness.value = (p.tier===3?.79:.56) + (1-_drsScale)*.35;
       finalPass.uniforms.uExposure.value = p.exposure;
     }
+    if(resizeOnly===true)return;
     renderer.shadowMap.enabled=p.shadows;
     renderer.shadowMap.autoUpdate=!isSoftwareGL;
     if(p.shadows) renderer.shadowMap.needsUpdate=true;
@@ -7389,7 +7433,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     sun.shadow.camera.top=sd; sun.shadow.camera.bottom=-sd;
     sun.shadow.camera.far=Math.max(260, sd*2.6);
     sun.shadow.camera.updateProjectionMatrix();
-    const prefSh=(isFlagshipMobile && settings.gfx==="ultra") ? 3072 : p.shadow;
+    const prefSh=lowMobile && p.tier===2 ? 1024 : p.shadow;
     const shSize=isSoftwareGL ? Math.min(prefSh, maxTex, 1024) : Math.min(prefSh, maxTex);
     if(sun.shadow.mapSize.x!==shSize){
       sun.shadow.mapSize.set(shSize,shSize);
@@ -8931,22 +8975,29 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   function reflectLake(){
     const tier=GFX_PRESETS[settings.gfx].tier;
     const previous=hadWater;hadWater=false;waterU.uReflect.value=0;lake.visible=!S.inBunker;
-    if(S.inBunker||S.underwater||camera.position.y<.12)return;
+    if(S.inBunker||S.underwater||camera.position.y<.12)return false;
     camera.updateMatrixWorld();
     mirFrustum.setFromProjectionMatrix(mirrorMat.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
-    if(!wetBounds.some(waterVisible)){lake.visible=false;return;}
+    if(!wetBounds.some(waterVisible)){lake.visible=false;return false;}
     hadWater=true;
-    const w=tier===3?(coarse?512:1024):tier===1?(coarse?320:512):(coarse?224:320),h=Math.ceil(w/camera.aspect);
+    const w=tier===3?(coarse?512:1024):tier===2?(coarse?384:640):(coarse?224:320),h=Math.ceil(w/camera.aspect);
     waterU.uReflect.value=1;
     const moved=camera.position.distanceToSquared(lastMirrorPos),rot=Math.abs(camera.quaternion.dot(lastMirrorRot));
     const occluded=lastWaterHidden();
     farWater=!wetBounds.some(waterClose);
     const time=waterU.uTime.value;
-    if(farWater&&previous&&mirrorRT&&mirrorRT.width===w&&mirrorRT.height===h&&mirrorFov===camera.fov&&
-       moved<.16&&rot>.99997&&Math.abs(mirrorSun-waterU.uSunVis.value)<.025&&mirrorLamp===!!S.flashOn&&
-       time>=mirrorStamp&&time-mirrorStamp<.48)return;
-    const period=tier===3?2:tier===1?3:4;
-    if(previous&&mirrorRT&&mirrorRT.width===w&&mirrorRT.height===h&&moved<2.25&&rot>.997&&((occluded&&moved<.6&&rot>.9996)||++mirrorTick<period))return;
+    const reusable=previous && mirrorRT && mirrorRT.width===w && mirrorRT.height===h &&
+      Math.abs(mirrorFov-camera.fov)<.5 && mirrorLamp===!!S.flashOn && time>=mirrorStamp &&
+      Math.abs(mirrorSun-waterU.uSunVis.value)<.025;
+    if(reusable){
+      const age=time-mirrorStamp;
+      if(farWater && moved<.16 && rot>.99997 && age<.48)return false;
+      // Water waves animate in the main shader even when reusing the projected scene.
+      const period=tier===3 ? (coarse ? 3 : 2) : tier===2 ? 3 : 4;
+      mirrorTick++;
+      if(moved<.01 && rot>.99998 && age<(coarse ? .125 : .08))return false;
+      if(moved<2.25 && rot>.997 && ((occluded && moved<.6 && rot>.9996) || mirrorTick<period))return false;
+    }
     mirrorStamp=time;mirrorSun=waterU.uSunVis.value;mirrorLamp=!!S.flashOn;mirrorFov=camera.fov;mirrorTick=0;lastMirrorPos.copy(camera.position);lastMirrorRot.copy(camera.quaternion);
     if(!mirrorRT)mirrorRT=new THREE.WebGLRenderTarget(w,h);
     mirrorRT.setSize(w,h);
@@ -8967,6 +9018,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       lake.visible=false;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=false;
       renderer.setRenderTarget(mirrorRT);renderer.render(scene,cam);waterU.tMirror.value=mirrorRT.texture;
     }finally{lake.visible=vis;renderer.setRenderTarget(prev);renderer.shadowMap.autoUpdate=auto;renderer.shadowMap.needsUpdate=dirty}
+    return true;
   }
 
 
@@ -15891,7 +15943,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     let body="";
     if(page==="main"){
       body=`<h3>Rendering</h3>${picks("gfx",GFX_PRESETS,settings.gfx)}
-        <p class="sf-detail">${({low:"Lower resolution for smoother play on slower devices.",medium:"Dynamic shadows and moderate texture detail.",ultra:"2K textures, fine detail and high-resolution reflections."})[settings.gfx]}</p>
+        <p class="sf-detail">${({low:"Lower resolution for smoother play on slower devices.",medium:"Detailed vegetation, atmospheric lighting and dynamic shadows.",ultra:"2K textures, fine detail and high-resolution reflections."})[settings.gfx]}</p>
         <h3>Display</h3>
         ${row("Fullscreen",`<button id="setFsBtn">${isFullscreen()?"Exit":"Enter"}</button>`)}
         ${flip("Auto Graphic Optimization (FPS boost)","setDrsBtn",settings.autoDrs)}
@@ -23855,8 +23907,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   muteBtn.addEventListener("click",toggleMute);
   addEventListener("resize",()=>{
-    if(typeof applyGraphicsPreset==="function") applyGraphicsPreset();
-    else { renderer.setSize(innerWidth,innerHeight); resizePostFX(); }
+    applyGraphicsPreset();
     camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix();
     updateResponsiveUI();
   });
@@ -24314,28 +24365,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(!running||paused){pollGamepad(Math.min(.05,(now-last)*.001));last=now;requestAnimationFrame(frame);return}
     const frameDeltaMs=Math.max(1, now-last);
     const rawDt=Math.min(.05, frameDeltaMs/1000); last=now;
-    /* Track refresh rate target (60Hz vs 120-185Hz OLED) & smooth EMA frame time */
-    if(running&&!paused){
-      if(isSoftwareGL||frameDeltaMs>119)_emaMs=_emaMs*.85+frameDeltaMs*.15;
-    }
-    if(running && !paused){
-      if(_refreshSamples<40){ _refreshSamples++; if(frameDeltaMs<_refreshMinDt) _refreshMinDt=frameDeltaMs; if(_refreshSamples===40) _targetMs=_refreshMinDt<9.5?11.5:16.8; }
-      if(!isSoftwareGL&&frameDeltaMs<120)_emaMs=_emaMs*0.92 + frameDeltaMs*0.08;
-      if(settings.autoDrs){
-        _drsTimer+=rawDt;
-        if(_drsTimer>=2.2){
-          _drsTimer=0;
-          const scaleFloor=settings.gfx==="ultra"?.86:.76;
-          if(_emaMs>_targetMs*1.18 && _drsScale>scaleFloor){
-            _drsScale=Math.max(scaleFloor, +(_drsScale-0.07).toFixed(2));
-            applyGraphicsPreset(true);
-          } else if(_emaMs<_targetMs*0.80 && _drsScale<1.0){
-            _drsScale=Math.min(1.0, +(_drsScale+0.05).toFixed(2));
-            applyGraphicsPreset(true);
-          }
-        }
-      }
-    }
+    updateFrameTiming(frameDeltaMs);
     if(settings.showFps && _perfHudEl){
       _perfHudT+=rawDt;
       if(_perfHudT>=0.45){
