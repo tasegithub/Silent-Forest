@@ -9677,27 +9677,41 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     return boxBins.get(Math.floor(x/12)*512+Math.floor(z/12))||emptyBin;
   }
-  function walkable(x,z,r){
+  // Movement, path search and shortcut tests use the same footprint. Include
+  // shallow banks in the search, but stay clear of deep water and live fires.
+  function walkable(x,z,r,avoidFire=false){
+    if(x*x+z*z>(RADIUS-5)**2)return false;
+    const y=surfaceY(x,z);
+    if(y<-.4||y<.35&&heightAt(x,z)<-.48)return false;
+    if(avoidFire)for(const f of fires){
+      if(f.life>0&&(x-f.x)**2+(z-f.z)**2<2.35**2)return false;
+    }
+    return clearOfSolids(x,z,r);
+  }
+  function clearOfSolids(x,z,r){
     for(const b of nearBoxes(x,z)){
       if(b.mode==="player"||b.mode==="disabled")continue;
       const dx=x-b.x,dz=z-b.z;
-      if(Math.abs(dx*b.cos-dz*b.sin-b.cx)<b.hx+r&&Math.abs(dx*b.sin+dz*b.cos-b.cz)<b.hz+r)return false;
+      const u=Math.max(0,Math.abs(dx*b.cos-dz*b.sin-b.cx)-b.hx);
+      const v=Math.max(0,Math.abs(dx*b.sin+dz*b.cos-b.cz)-b.hz);
+      if(u*u+v*v<r*r)return false;
     }
     for(let i=Math.floor((x-r-3)/COL_CELL);i<=Math.floor((x+r+3)/COL_CELL);i++)
       for(let j=Math.floor((z-r-3)/COL_CELL);j<=Math.floor((z+r+3)/COL_CELL);j++){
         const cell=colGrid.get(_colKey(i,j));if(!cell)continue;
         for(const c of cell)if(c.radius>0&&(x-c.x)**2+(z-c.z)**2<(r+c.radius)**2)return false;
       }
-    return surfaceY(x,z)>-.45;
-  }
-  function clearPath(x,z,u,v,r){
-    const n=Math.ceil(Math.hypot(u-x,v-z)/.42);
-    for(let i=1;i<=n;i++)if(!walkable(x+(u-x)*i/n,z+(v-z)*i/n,r))return false;
     return true;
   }
-  // Shared bounded A* scratch space. Only blocked routes enter the search.
+  function clearPath(x,z,u,v,r,avoidFire=false){
+    const n=Math.ceil(Math.hypot(u-x,v-z)/.32);
+    for(let i=1;i<=n;i++)if(!walkable(x+(u-x)*i/n,z+(v-z)*i/n,r,avoidFire))return false;
+    return true;
+  }
+  // Shared bounded A* scratch space. A wider grid step keeps a whole lake
+  // within reach. Check edges between coarse cells as well as their endpoints.
   const searchTrail=(()=>{
-    const N=89,C=44,mid=C*N+C,step=.74,total=N*N;
+    const N=145,C=72,mid=C*N+C,total=N*N;
     const flags=new Int8Array(total),parent=new Int32Array(total),cost=new Float32Array(total);
     const heap=new Int32Array(total*4),priority=new Float32Array(total*4);
     let n=0;
@@ -9715,24 +9729,28 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       heap[i]=last;priority[i]=p;return out;
     }
-    return function(x,z,tx,tz,r){
+    return function(x,z,tx,tz,r,avoidFire){
+      const far=Math.hypot(tx-x,tz-z)>32,step=far?1.55:.62;
       const ox=x-C*step,oz=z-C*step;
       const X=i=>ox+(i%N)*step,Z=i=>oz+Math.floor(i/N)*step;
-      const free=i=>{if(!flags[i])flags[i]=walkable(X(i),Z(i),r)?1:-1;return flags[i]>0;};
+      const free=i=>{if(!flags[i])flags[i]=walkable(X(i),Z(i),r,avoidFire)?1:-1;return flags[i]>0;};
       n=0;flags.fill(0);cost.fill(Infinity);cost[mid]=0;push(mid,0);
       let best=mid,min=Infinity;
-      for(let j=0;n&&j<2600;j++){
+      const budget=far?3900:1400;
+      for(let j=0;n&&j<budget;j++){
         const a=pop();if(flags[a]===2)continue;flags[a]=2;
         const xx=a%N,zz=Math.floor(a/N),h=Math.hypot(X(a)-tx,Z(a)-tz);
-        if(h<min){best=a;min=h;if(h<.6)break;}
+        if(h<min){best=a;min=h;if(h<step*.8)break;}
         if(!xx||!zz||xx===N-1||zz===N-1)continue;
         for(let v=-1;v<=1;v++)for(let u=-1;u<=1;u++){
           const b=a+v*N+u;
-          if(flags[b]===2||!free(b)||(u&&v&&(!free(a+u)||!free(a+v*N))))continue;
           const g=cost[a]+(u&&v?1.414:1)*step;
-          if(cost[b]<=g+.001)continue;
+          if(flags[b]===2||cost[b]<=g+.001||!free(b))continue;
+          if(u&&v&&(!free(a+u)||!free(a+v*N)))continue;
+          if(far&&!clearPath(X(a),Z(a),X(b),Z(b),r,avoidFire))continue;
+          if(!far&&!walkable((X(a)+X(b))*.5,(Z(a)+Z(b))*.5,r,avoidFire))continue;
           cost[b]=g;parent[b]=a;
-          push(b,g+1.14*Math.hypot(X(b)-tx,Z(b)-tz));
+          push(b,g+1.16*Math.hypot(X(b)-tx,Z(b)-tz));
         }
       }
       const path=[];
@@ -9740,19 +9758,39 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       return path;
     };
   })();
+  // Spread searches over ticks. While waiting, local steering still checks
+  // each step. A route is a stack, with the next corner at the end.
+  let trailBudget=3;
   function waypointFor(e,x,z,tx,tz,r,dt){
-    if(!e.recaptureMarch){
-      const waypoint=gateGuide(e,x,z,tx,tz);
-      if(waypoint){tx=waypoint.x;tz=waypoint.z;}
-    }
+    const gate=gateGuide(e,x,z,tx,tz);
+    if(gate){tx=gate.x;tz=gate.z;}
+    const avoid=!e.burning;
     e.routeTime=(e.routeTime||0)-dt;
-    if(!e.route||e.routeTime<=0||Math.hypot(tx-e.goalX,tz-e.goalZ)>3.2){
-      e.goalX=tx;e.goalZ=tz;
-      e.route=clearPath(x,z,tx,tz,r)?[]:searchTrail(x,z,tx,tz,r);
-      e.routeTime=e.route.length>9?2.4:.48;
+    const route=e.route;
+    if(route){
+      while(route.length&&Math.hypot(route.at(-1).x-x,route.at(-1).z-z)<.32)route.pop();
+      if(route.length){
+        const p=route.at(-1);
+        if(!clearPath(x,z,p.x,p.z,r-.025,avoid))e.route=null;
+        else if(route.length>1){
+          const q=route.at(-2);
+          if(Math.hypot(q.x-x,q.z-z)<4&&clearPath(x,z,q.x,q.z,r,avoid))route.pop();
+        }
+      }
     }
-    while(e.route.length&&Math.hypot(e.route.at(-1).x-x,e.route.at(-1).z-z)<.39)e.route.pop();
-    return e.route.at(-1)||((e.gateMarker?.x===tx&&e.gateMarker.z===tz)?e.gateMarker:null);
+    if(!e.route||e.routeTime<=0||Math.hypot(tx-e.goalX,tz-e.goalZ)>(e.route.length?3:1.2)){
+      const direct=clearPath(x,z,tx,tz,r,avoid);
+      if(direct||trailBudget>0){
+        e.goalX=tx;e.goalZ=tz;
+        if(direct)e.route=[];
+        else{
+          trailBudget--;
+          e.route=searchTrail(x,z,tx,tz,r,avoid);
+        }
+        e.routeTime=direct?.42:e.route.length>8?3.5:1.1;
+      }
+    }
+    return e.route?.at(-1)||gate||null;
   }
   // The shortest walk around the outer wall may extend well beyond a local
   // search. Route along the perimeter, then line up with the gate on both sides.
@@ -11722,7 +11760,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       guardZone:opts.guardZone||(opts.inCitadel?"courtyard":(opts.patrol?"outer_patrol":"forest")),
       flankSign:(savages.length%2===0?1:-1), strafeT:0, strafeDir:1,
       lastSeenX:x, lastSeenZ:z, investigateT:0, retreatT:0, enraged:false, chargeT:0, chargeCd:4,
-      evadeT:0, evadeAng:1.2, provokedT:0, nightHowlCd:0, fireStalkT:0, fireStalkMax:0, fireBoredT:0, fireHowlCount:0, fireHowlMax:0, leaveT:0
+      provokedT:0, nightHowlCd:0, fireStalkT:0, fireStalkMax:0, fireBoredT:0, fireHowlCount:0, fireHowlMax:0, leaveT:0
     };
     savages.push(sv);
     if(isBoss) citadelBossRef=sv;
@@ -12237,9 +12275,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       {x:arRackPt.x,  z:arRackPt.z,  lx:arRackLook.x,  lz:arRackLook.z,  dur:2.2, act:"inspect"}
     ]);
     makeCitadelWorker("cook",[
-      {x:caulX-_cPerpX*1.05, z:caulZ-_cPerpZ*1.05, lx:caulX, lz:caulZ, dur:4.0, act:"stir"},
-      {x:grX-_cPerpX*1.05,   z:grZ-_cPerpZ*1.05,   lx:grX,   lz:grZ,   dur:3.0, act:"grill"},
-      {x:k1x-_cDirX*1.2,     z:k1z-_cDirZ*1.2,     lx:k1x,   lz:k1z,   dur:2.4, act:"prep"}
+      {x:caulX+_cPerpX*1.13, z:caulZ+_cPerpZ*1.13, lx:caulX, lz:caulZ, dur:4.0, act:"stir"},
+      {x:grX+_cPerpX*1.16,   z:grZ+_cPerpZ*1.16,   lx:grX,   lz:grZ,   dur:3.0, act:"grill"},
+      {x:k1x-_cDirX*1.48,    z:k1z-_cDirZ*1.48,     lx:k1x,   lz:k1z,   dur:2.4, act:"prep"}
     ]);
 
     /* 4 stindarde cu stemă tribală și torțe care luminează aleea centrală spre altar */
@@ -17381,7 +17419,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function resetLife(e){
     e.combatUntil=e._checkAt=0;e.chase=false;
     e.relief=0;e.rung=null;e.climbMode=e.climbTower=e.onTower=null;e.decayAt=e.deathPose=e.poisonT=e.flinchT=e.fireVisT=e.biteSlow=e.dogCD=e.backOff=e.dodgeTime=e.dodgeWait=e.aimTime=e._aiDt=e.reclaimT=e.huntT=0;
-    e.recaptureMarch=e.burning=false;e.route=null;e.evadeT=0;e.routeTime=0;
+    e.recaptureMarch=e.burning=false;e.route=null;e.progressT=e.routeTime=e.passSide=0;
   }
   function actorData(e){
     return [e.decayAt||0,e.poisonT||0,e.backOff||0,e.withdrawX||0,e.withdrawZ||0,e.recaptureMarch?1:0,e.reclaimT||0,e.huntT||0,e.burning?1:0,e.dogCD||0,e.perchY??null,e.stage||0,e.phase2?1:0,e.enraged?1:0,e.slamCd||0,e.roarT||0,e.chargeCd||0,e.cd||0,e.cooldown||0];
@@ -17603,7 +17641,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       reinforcementClock(dt,true);
     }
   }
-  const sleepTimers=['cooldown','cd','chargeCd','flinchT','recoverT','howlT','roarT','slamCd','slamWindup','chargeT','cryCd','hurt','nightHowlCd','waterRetreatT','evadeT','dodgeTime','stunT','fireVisT','fleeT','retreatT','provokedT','investigateT','aggro','rage','waterFleeT','leaveT','fireBoredT','tt','targetTime','dogCD','biteSlow','huntT','dodgeWait'];
+  const sleepTimers=['cooldown','cd','chargeCd','flinchT','recoverT','howlT','roarT','slamCd','slamWindup','chargeT','cryCd','hurt','nightHowlCd','waterRetreatT','dodgeTime','stunT','fireVisT','fleeT','retreatT','provokedT','investigateT','aggro','rage','waterFleeT','leaveT','fireBoredT','tt','targetTime','dogCD','biteSlow','huntT','dodgeWait'];
 
   function applySleepEffects(h){
     const dtSleep=h*(DAY/24);
@@ -18637,7 +18675,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(!a.alive||a.tame) continue;
       const ax=a.group.position.x, az=a.group.position.z, ay=a.group.position.y, d=dist(S.px,S.pz,ax,az);
       if(Math.abs(ay-S.py)>1.65) continue;
-      if(d>reach+(a.base-1)*.9) continue;
+      if(d>reach+(a.base-1)*.9||!clearPath(S.px,S.pz,ax,az,.06)) continue;
       const dot=((ax-S.px)*fx+(az-S.pz)*fz)/Math.max(d,.01);
       if(dot<.58) continue;
       if(d<bestAnimD){ bestAnimD=d; bestAnim=a; }
@@ -18649,7 +18687,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       else if(crit) say("Critical Hit!",900);
       if(a.kind!=="bear"){
         const kx=(ax-S.px)/Math.max(d,.01), kz=(az-S.pz)/Math.max(d,.01);
-        if(heightAt(ax+kx,az+kz)>.7){ a.group.position.x+=kx*.9; a.group.position.z+=kz*.9; }
+        if(clearPath(ax,az,ax+kx*.9,az+kz*.9,.46*a.base)){ a.group.position.x+=kx*.9; a.group.position.z+=kz*.9; }
       }
       damageAnimal(a,dd,"melee");
       if(TOOL_DUR[S.equip]) wearTool(S.equip,1);
@@ -18661,7 +18699,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const sy=savageBaseY(s);
       if(Math.abs(sy-S.py)>1.65||cutsDeck(S.px,S.py+1,S.pz,s.x,sy+1,s.z)) continue;
       const d=dist(S.px,S.pz,s.x,s.z);
-      if(d>reach) continue;
+      if(d>reach||!elevated(s)&&!clearPath(S.px,S.pz,s.x,s.z,.06)) continue;
       const dot=((s.x-S.px)*fx+(s.z-S.pz)*fz)/Math.max(d,.01);
       if(dot<.58) continue;
       if(d<bestSavD){ bestSavD=d; bestSav=s; }
@@ -18910,9 +18948,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const maxH=r.type==="tree"?6.5:r.type==="rock"?Math.max(1.22,r.col.radius*1.58):r.type==="totem"?2.4:.95;
       if(py>=gy-.10&&py<=gy+maxH) return true;
     }
-    for(let bi=0;bi<boxColliders.length;bi++){
-      const b=boxColliders[bi];
-      if(b.mode==="npc"||!b.h) continue;
+    for(const b of nearBoxes(px,pz)){
+      if(b.mode==="npc"||b.mode==="disabled"||!b.h) continue;
       const dx=px-b.x, dz=pz-b.z;
       const mr=(b._mr!==undefined)?b._mr:(b._mr=b.hx+b.hz+Math.abs(b.cx)+Math.abs(b.cz)+0.35);
       if(dx>mr||dx<-mr||dz>mr||dz<-mr) continue;
@@ -18940,9 +18977,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(cutsDeck(x1,y1,z1,x2,y2,z2))return false;
     const dx=x2-x1, dy=y2-y1, dz=z2-z1;
     const total=Math.hypot(dx,dy,dz);
-    if(total<1.05) return true;
-    const step=0.85;
-    const startD=0.68, endD=Math.max(startD,total-0.42);
+    if(total<.6) return true;
+    const step=.4;
+    const startD=.35,endD=total-.25;
     for(let d_=startD; d_<endD; d_+=step){
       const t=d_/total;
       const px=x1+dx*t, py=y1+dy*t, pz=z1+dz*t;
@@ -19022,35 +19059,63 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
 
   /* ---- Animale ---- */
-  function steerAroundFires(x,z,dx,dz,rad=3.8){
-    let ox=dx, oz=dz;
-    for(const f of fires){
-      if(f.life<=0) continue;
-      const fx=x-f.x, fz=z-f.z, fd=Math.hypot(fx,fz);
-      if(fd<rad&&fd>.01){
-        const k=clamp((rad-fd)/(rad-1.8),0,1.4);
-        const rx=fx/fd, rz=fz/fd;
-        /* Alege partea tangențială cea mai aliniată cu direcția de mers (ocolește inteligent focul) */
-        const t1x=-rz, t1z=rx, t2x=rz, t2z=-rx;
-        const dot1=t1x*dx+t1z*dz, dot2=t2x*dx+t2z*dz;
-        const tx=dot1>=dot2?t1x:t2x, tz=dot1>=dot2?t1z:t2z;
-        ox+=rx*k*1.35+tx*k*1.15;
-        oz+=rz*k*1.35+tz*k*1.15;
-      }
+  // Sweep short steps even for a distant actor updated at a lower frequency.
+  // Never push out of one collider into another. Only resolve penetration if
+  // the actor started inside geometry (e.g. a gate closed around them).
+  const turnOptions=[0,.6,-.6,1.22,-1.22,1.72,-1.72,2.35,-2.35,Math.PI];
+  function moveOnGround(e,x,z,dx,dz,speed,dt,r,skipPlayer=false){
+    const len=Math.hypot(dx,dz);
+    if(len<.001||speed<=0)return [x,z];
+    const travel=speed*dt,side=e.passSide||e.flankSign||1;
+    if(!clearOfSolids(x,z,r)){
+      const [u,v]=resolveSolidCollisions(x,z,r+.015,true,true);
+      if(walkable(u,v,r)){e.route=null;return [u,v];}
     }
-    return [ox,oz];
-  }
-  function stepAvoidsFire(cx,cz,nx,nz,safeR=2.35){
-    for(const f of fires){
-      if(f.life<=0) continue;
-      const nd=dist(nx,nz,f.x,f.z);
-      if(nd<safeR){
-        const cd=dist(cx,cz,f.x,f.z);
-        if(nd<cd+0.08) return false;
+    // Even a very small step may leave a newly lit fire or a flooded bank.
+    // Compare against the current distance instead of a fixed speed threshold.
+    const dry=surfaceY(x,z),startDeep=dry<-.4||dry<.35&&heightAt(x,z)<-.48;
+    function canStep(u,v){
+      if(!walkable(u,v,r)){
+        const inland=x*x+z*z>(RADIUS-5)**2&&u*u+v*v<x*x+z*z;
+        if(!(inland||startDeep&&surfaceY(u,v)>dry)||!clearOfSolids(u,v,r))return false;
       }
+      if(!skipPlayer&&!S.climbed&&!climbState&&(u-S.px)**2+(v-S.pz)**2<(r+.42)**2&&
+         (u-S.px)**2+(v-S.pz)**2<=(x-S.px)**2+(z-S.pz)**2)return false;
+      if(!e.burning)for(const f of fires){
+        if(f.life<=0)continue;
+        const d=(u-f.x)**2+(v-f.z)**2;
+        if(d<2.35**2&&d<=(x-f.x)**2+(z-f.z)**2)return false;
+      }
+      return true;
     }
-    return true;
+    let nx=x,nz=z;
+    const steps=Math.ceil(travel/.22);
+    for(const turn of turnOptions){
+      const angle=turn*side,cs=Math.cos(angle),sn=Math.sin(angle);
+      const vx=(dx*cs-dz*sn)/len,vz=(dz*cs+dx*sn)/len;
+      let ok=true;
+      for(let i=1;i<=steps;i++){
+        if(!canStep(x+vx*travel*i/steps,z+vz*travel*i/steps)){ok=false;break;}
+      }
+      if(!ok)continue;
+      if(turn&&Math.abs(turn)<1.7&&!canStep(x+vx*(travel+.25),z+vz*(travel+.25)))continue;
+      if(turn)e.passSide=angle>0?1:-1;
+      nx=x+vx*travel;nz=z+vz*travel;break;
+    }
+    // Net displacement catches oscillation along a wall as well as standing still.
+    if(!e.progressT){e.progressX=x;e.progressZ=z;e.progressDist=0;e.progressT=0;}
+    e.progressDist+=travel;e.progressT+=dt;
+    if(e.progressT>.65){
+      if(Math.hypot(nx-e.progressX,nz-e.progressZ)<e.progressDist*.22){
+        e.route=null;e.passSide=-side;
+        if(!e.chase&&!e.tame){e.targetTime=0;e.tt=0;}
+        if(e.stations&&!e.fleeing)e.stuckT=.65;
+      }
+      e.progressT=0;
+    }
+    return [nx,nz];
   }
+
   /* ---- AAA AI Helpers: Terrain Normal, Context Steering + Boids, Smooth Turn, Slope Alignment & Layered Poses ---- */
   function sampleTerrainNormal(x, z, out){
     const e=0.45;
@@ -19088,7 +19153,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     /* 12-direction radial ray interest/danger evaluation */
     const baseAng=Math.atan2(uz, ux);
     let bestScore=-1e9, bx=ux, bz=uz;
-    const gx0=Math.floor(x/COL_CELL), gz0=Math.floor(z/COL_CELL);
     for(let ri=0;ri<12;ri++){
       const ang=baseAng+(ri/12)*Math.PI*2;
       const cx=Math.cos(ang), cz=Math.sin(ang);
@@ -19096,24 +19160,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       let danger=0;
       const p1x=x+cx*1.6, p1z=z+cz*1.6;
       const p2x=x+cx*3.0, p2z=z+cz*3.0;
-      if(heightAt(p1x,p1z)<-0.48) danger+=2.4;
-      else if(heightAt(p2x,p2z)<-0.48) danger+=1.2;
+      if(!walkable(p1x,p1z,rad)) danger+=2.4;
+      else if(!walkable(p2x,p2z,rad)) danger+=1.2;
       if(avoidFireRad>0){
         for(let fi=0;fi<fires.length;fi++){
           const f=fires[fi]; if(f.life<=0) continue;
           const fd=dist(p1x,p1z,f.x,f.z);
           if(fd<avoidFireRad) danger+=(avoidFireRad-fd)*0.9;
-        }
-      }
-      /* Check nearby colGrid circles against candidate point */
-      for(let ox=-1;ox<=1;ox++) for(let oz=-1;oz<=1;oz++){
-        const cell=colGrid.get(_colKey(gx0+ox,gz0+oz));
-        if(!cell) continue;
-        for(let ci=0;ci<cell.length;ci++){
-          const c=cell[ci]; if(c.radius<=0) continue;
-          const cr=c.radius+rad+0.35;
-          const d1=Math.hypot(p1x-c.x,p1z-c.z);
-          if(d1<cr) danger+=(cr-d1)*1.9;
         }
       }
       const sc=interest-danger;
@@ -19300,7 +19353,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(!Number.isFinite(bx)){s.reclaimT=3;return;}
     const hp=s.max;reviveSavage(s,bx,bz);
     s.max=s.hp=hp;s.perchY=null;s.recaptureMarch=true;s.stage=0;s.group.position.y=heightAt(bx,bz);
-    s.retreatT=s.investigateT=s.slamWindup=s._losT=s.chargeT=s.stuckT=0;s.chargeCd=4;s.tx=s.homeX;s.tz=s.homeZ;
+    s.retreatT=s.investigateT=s.slamWindup=s._losT=s.chargeT=0;s.chargeCd=4;s.tx=s.homeX;s.tz=s.homeZ;
   }
   function march(s,dt){
     const c=CITADEL,nx=Math.sin(c.gateAng),nz=Math.cos(c.gateAng);
@@ -19328,9 +19381,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       if(sleeping&&s.alive&&s.recaptureMarch){
         for(let t=dt;t>0&&s.recaptureMarch;t-=.05){
-          const h=Math.min(.05,t);march(s,h);
-          const k=Math.min(1,h*s.marchSpeed/(Math.hypot(s.marchX,s.marchZ)||1));
-          [s.x,s.z]=resolveSolidCollisions(s.x+k*s.marchX,s.z+k*s.marchZ,.5,true,true);
+          const h=Math.min(.05,t);trailBudget=1;march(s,h);
+          [s.x,s.z]=moveOnGround(s,s.x,s.z,s.marchX,s.marchZ,s.marchSpeed,h,.5,true);
         }
         s.group.position.set(s.x,heightAt(s.x,s.z),s.z);
       }
@@ -19371,8 +19423,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       let dt=step;
       if(!a.alive){ if(a.burnFlame) a.burnFlame.visible=false; a.burning=false; tickBody(a,dt); continue; }
       const g=a.group, ax=g.position.x, az=g.position.z;
-      const groundContact=Math.abs(S.py-a.group.position.y)<1.6;
       const d=dist(ax,az,S.px,S.pz);
+      const openReach=d>5.5||clearPath(ax,az,S.px,S.pz,.08);
+      const groundContact=openReach&&Math.abs(S.py-a.group.position.y)<1.6;
       g.visible=!S.inBunker&&(a.tame||d<(a.isCabinGuard||a.kind==="bear"?140:a.kind==="rabbit"?70:a.kind==="goat"?90:100));
       if(!g.visible&&d>110&&!a.rage&&!a.chase&&!a.tame&&!a.burning&&!a.fireVisT&&!a.isCabinGuard){
         dt+=a._aiDt||0;if(dt<.12){a._aiDt=dt;continue;}
@@ -19404,7 +19457,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
       }
       if(!a.tame&&(a.kind==="bear"||a.kind==="wolf"||a.kind==="boar"&&a.rage>0))passingStrike(a,fang,ax,az,dt);
-      let dx=0,dz=0,sp=0,busy=false;
+      let dx=0,dz=0,sp=0,busy=false,seekingBait=false;
       const fearR=a.kind==="bear"?9.5:12.5;
       const nf=fires.find(f=>f.life>0&&dist(ax,az,f.x,f.z)<fearR);
       if(a.tame){
@@ -19424,9 +19477,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           }
         }
         if(baitDrop){
-          busy=true; a.rage=0; a.chase=false; a.evadeT=0; a.stuckT=0;
+          busy=true; a.rage=0; a.chase=false; seekingBait=true;
           dx=baitDrop.x-ax; dz=baitDrop.z-az;
-          if(baitD>1.05){
+          if(baitD>1.05||!clearPath(ax,az,baitDrop.x,baitDrop.z,.08)){
             sp=baitD>4?5.4:3.6;
             a.eatBaitT=0;
           } else {
@@ -19463,8 +19516,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           else if(a.cooldown>0&&d<7.5){
             /* Lupul dă târcoale lateral în așteptarea următoarei mușcături */
             dx=perpX*a.flankSign-ux*.25; dz=perpZ*a.flankSign-uz*.25; sp=4.4;
-          } else if(d<Math.max(2.35, 1.35*a.base+0.95)){
-            dx=ux; dz=uz; sp=0; a.evadeT=0; a.stuckT=0;
+          } else if(openReach&&d<Math.max(2.35, 1.35*a.base+0.95)){
+            dx=ux; dz=uz; sp=0;
             if(groundContact&&a.cooldown<=0){
               hurt((8+Math.random()*6)*D.dmg,"You were mauled by a wolf.");
               S.bleed=Math.min(3,S.bleed+.35); a.cooldown=1.35; a.atkAnimT=0.65; a.flankSign=-a.flankSign;
@@ -19537,12 +19590,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               hurt((isPhase2?30:22)*D.dmg,"Trampled by the charging brown bear!");
               shake=1; a.chargeT=0; a.recoverT=0.95; a.cooldown=1.6; a.atkAnimT=0.65;
             } else if(a.chargeT<=dt*1.5){ a.recoverT=0.85; }
-          } else if(isPhase2 && a.slamCd<=0 && d<5.4 && d>1.2){
+          } else if(openReach&&isPhase2 && a.slamCd<=0 && d<5.4 && d>1.2){
             a.slamWindT=0.65; dx=ux; dz=uz; sp=0; a.aiState="Telegraph"; Aud.growl(a);
           } else if(sheltered&&d<3.6){
             dx=-uz; dz=ux; sp=1.4; a.aiState="Stalk";
-          } else if(d<Math.max(3.15, 1.5*a.base+1.15)){
-            sp=0; a.evadeT=0; a.stuckT=0; dx=ux; dz=uz;
+          } else if(openReach&&d<Math.max(3.15, 1.5*a.base+1.15)){
+            sp=0; dx=ux; dz=uz;
             if(a.cooldown<=0){ a.telegraphT=0.46; a.aiState="Telegraph"; Aud.growl(a); }
             else a.aiState="Recover";
           } else if(d>7.2 && d<15.5 && a.cooldown<=0){
@@ -19584,8 +19637,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               dx=S.px-ax; dz=S.pz-az; sp=5.8;
             }
             if(sheltered&&d<3.6){ sp=0; a.chargeT=0; }
-            else if(d<2.25){
-              sp=0; a.chargeT=0; a.evadeT=0; a.stuckT=0;
+            else if(openReach&&d<2.25){
+              sp=0; a.chargeT=0;
               if(groundContact&&a.cooldown<=0){ hurt((10+Math.random()*6)*D.dmg,"You were gored by a wild boar."); a.cooldown=1.5; a.atkAnimT=0.65; shake=Math.min(1,shake+.35); }
             }
           }
@@ -19635,90 +19688,38 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           sp=a.fleeT>0?8.4:7.2; busy=true;
         }
       }
-      if(a.chase&&!a.tame)markCombat(a);
+      if(a.chase&&!a.tame&&d<40)markCombat(a);
       if(!busy){
         a.targetTime-=dt;
         if(a.targetTime<=0){ a.tx=a.homeX+(Math.random()-.5)*(a.kind==="rabbit"?16:24); a.tz=a.homeZ+(Math.random()-.5)*(a.kind==="rabbit"?16:24); if(!a.tame&&a.kind!=="deer"&&a.kind!=="goat"&&a.kind!=="rabbit"&&dist(a.tx,a.tz,SPAWN.x,SPAWN.z)<52){ a.tx=a.homeX; a.tz=a.homeZ; } a.targetTime=(a.kind==="rabbit"?2.5+Math.random()*3.5:4+Math.random()*6); }
         const wx=a.tx-ax, wz=a.tz-az;
         if(Math.hypot(wx,wz)>1){ dx=wx; dz=wz; sp=a.kind==="rabbit"?2.1:1.3; }
       }
-      a.evadeT=Math.max(0,(a.evadeT||0)-dt);
-      const len=Math.hypot(dx,dz);
-      if(len>.001){
-        dx/=len; dz/=len;
-        if(!a.tame&&a.evadeT>0){
-          const ca=Math.cos(a.evadeAng||1.25), sa=Math.sin(a.evadeAng||1.25);
-          const ndx=dx*ca-dz*sa, ndz=dx*sa+dz*ca;
-          dx=ndx; dz=ndz;
+      const radius=.46*a.base;
+      if(sp>0&&!a.tame&&!a.burning){
+        // Pursue a real destination around corners. Keep the natural flanking
+        // direction and herd separation when the way is already open.
+        const goal=(a.chase&&!playerInWater)||!busy||a.aiState==="Return"||seekingBait;
+        let p=null;
+        if(goal){
+          const tx=a.chase?S.px:ax+dx,tz=a.chase?S.pz:az+dz;
+          p=waypointFor(a,ax,az,tx,tz,radius+.05,dt);
         }
-        if(!a.tame&&!a.burning){
-          const _afR=(a.kind==="bear"&&(a.enraged||S.blood))?0:3.8;
-          const [sdx,sdz]=computeContextSteering(a,ax,az,dx,dz,0.48*a.base,_afR);
-          const sl=Math.hypot(sdx,sdz); if(sl>.001){ dx=sdx/sl; dz=sdz/sl; }
-        }
-        const faceDx=dx, faceDz=dz;
-        if(!a.tame&&a.waterTurnT>0){
-          a.waterTurnT-=dt;
-          if(!a.chase){ dx=a.waterDirX; dz=a.waterDirZ; }
-        }
+        if(p){dx=p.x-ax;dz=p.z-az;}
+        else if(!a.chargeT)[dx,dz]=computeContextSteering(a,ax,az,dx,dz,radius,3.8);
+      }
+      if(Math.hypot(dx,dz)>.001){
         if(sp>0){
-          let moved=false;
-          const nearPlayer=a.chase&&d<3.4;
-          /* Permite animalelor să intre puțin cu picioarele în apă (până la -0.34m), apoi se întorc natural spre uscat fără să vibreze */
-          const minWaterY=-0.52;
-          const curH=heightAt(ax,az);
-          /* Look ahead 3.4m: if deep water lies ahead, smoothly steer around the lake shoreline */
-          if(!a.tame&&heightAt(ax+dx*3.4, az+dz*3.4) < minWaterY){
-            if(!a.evadeSide) a.evadeSide=(Math.random()<0.5?1:-1);
-            const sgnW=a.evadeSide;
-            for(const wa of [sgnW*0.75, sgnW*1.25, -sgnW*0.75, -sgnW*1.25, sgnW*1.75, -sgnW*1.75]){
-              const cw=Math.cos(wa), sw=Math.sin(wa);
-              const wdx=dx*cw-dz*sw, wdz=dx*sw+dz*cw;
-              if(heightAt(ax+wdx*3.4, az+wdz*3.4) > 0.15){
-                dx=wdx; dz=wdz; a.evadeSide=wa>=0?1:-1; break;
-              }
-            }
-          }
-          if(curH<-0.20 && !(a.waterTurnT>0)){
-            let nearLk=LAKES[0], bestD=1e9;
-            for(const lk of LAKES){ const ld=Math.hypot(ax-lk.x,az-lk.z); if(ld<bestD){ bestD=ld; nearLk=lk; } }
-            const outAng=Math.atan2(az-nearLk.z, ax-nearLk.x)+(Math.random()-.5)*0.9;
-            a.waterDirX=Math.cos(outAng); a.waterDirZ=Math.sin(outAng);
-            a.waterTurnT=2.8; a.targetTime=0;
-            if(!a.chase){ dx=a.waterDirX; dz=a.waterDirZ; }
-          }
-          if(!a.evadeSide) a.evadeSide=(Math.random()<0.5?1:-1);
-          const sgn=a.evadeSide;
-          const tryAngles=nearPlayer?[0, sgn*.55, -sgn*.55, sgn*1.1, -sgn*1.1]:[0, sgn*.65, sgn*1.25, sgn*1.95, -sgn*.65, -sgn*1.25, -sgn*2.15, Math.PI];
-          for(const ang of tryAngles){
-            const ca=Math.cos(ang), sa=Math.sin(ang);
-            const tdx=dx*ca-dz*sa, tdz=dx*sa+dz*ca;
-            const nx=ax+tdx*sp*dt, nz=az+tdz*sp*dt;
-            const nh=heightAt(nx,nz);
-            if((nh>minWaterY || nh>curH+0.01)&&Math.hypot(nx,nz)<RADIUS-8&&(a.burning||stepAvoidsFire(ax,az,nx,nz,2.25))){
-              const [rx,rz]=resolveSolidCollisions(nx,nz,.46*a.base,true);
-              if((a.burning||stepAvoidsFire(ax,az,rx,rz,2.15))&&Math.hypot(rx-ax,rz-az)>sp*dt*.18){
-                g.position.x=rx; g.position.z=rz; if(!nearPlayer){ dx=tdx; dz=tdz; } moved=true; break;
-              }
-            }
-          }
-          if(!moved&&!nearPlayer){
-            let nearLk=LAKES[0], bestD=1e9;
-            for(const lk of LAKES){ const ld=Math.hypot(ax-lk.x,az-lk.z); if(ld<bestD){ bestD=ld; nearLk=lk; } }
-            const outAng=Math.atan2(az-nearLk.z, ax-nearLk.x)+(Math.random()-.5)*0.7;
-            a.waterDirX=Math.cos(outAng); a.waterDirZ=Math.sin(outAng);
-            a.waterTurnT=2.6; a.targetTime=0;
-          }
+          [g.position.x,g.position.z]=moveOnGround(a,ax,az,dx,dz,sp,dt,radius);
+          if(!a.chase||d>=3.4){dx=g.position.x-ax;dz=g.position.z-az;}
         }
-        const wantYaw=Math.atan2(a.chase&&d<3.4?faceDx:dx, a.chase&&d<3.4?faceDz:dz);
+        const wantYaw=a.chase&&d<3.4?Math.atan2(S.px-ax,S.pz-az):Math.atan2(dx,dz);
         const maxRate=a.kind==="bear"?3.4:a.kind==="boar"?4.6:a.kind==="deer"?7.4:6.4;
         const _prevYaw=g.rotation.y;
         g.rotation.y=smoothTurnYaw(g.rotation.y, wantYaw, maxRate, dt);
         a._yawVel=(g.rotation.y-_prevYaw)/Math.max(dt,0.001);
       }
       const actualSpd=Math.hypot(g.position.x-ax,g.position.z-az)/Math.max(dt,0.001);
-      if(sp>1.5&&actualSpd<.35&&!(a.chase&&d<3.4)){ a.stuckT=(a.stuckT||0)+dt; if(a.stuckT>.28){ a.evadeAng=(a.evadeAng&&a.evadeAng>0)?-1.35:1.35; a.evadeT=1.4; a.stuckT=0; } }
-      else a.stuckT=0;
       a.animSpd=(a.animSpd||0)+(actualSpd-(a.animSpd||0))*Math.min(1,dt*8);
       const runK=clamp(a.animSpd/5.5,0,1);
       const groundY=Math.max(heightAt(g.position.x,g.position.z),a.tame?cabinFloorAt(g.position.x,g.position.z):-999);
@@ -19870,17 +19871,18 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
       }
       if(sp>0){
-        const nx=w.x+dx*sp*dt, nz=w.z+dz*sp*dt;
-        const [rx,rz]=resolveSolidCollisions(nx,nz,.38,true);
+        const p=waypointFor(w,w.x,w.z,lookX,lookZ,.42,dt);
+        if(p){lookX=p.x;lookZ=p.z;}
+        const [rx,rz]=moveOnGround(w,w.x,w.z,lookX-w.x,lookZ-w.z,sp,dt,.38);
         const moved=Math.hypot(rx-w.x, rz-w.z)/Math.max(dt,.001);
         w.x=rx; w.z=rz;
-        if(moved<0.22){
+        if(moved<0.22||w.stuckT>.55){
           w.stuckT=(w.stuckT||0)+dt;
           w.animSpd*=Math.max(0,1-dt*14);
           if(!w.fleeing&&w.stuckT>0.55){
             w.stIdx=(w.stIdx+1)%w.stations.length;
             w.waitT=w.stations[w.stIdx].dur;
-            w.stuckT=0;
+            w.stuckT=0;w.route=null;
           }
         } else {
           w.stuckT=0;
@@ -20149,7 +20151,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             }
             dx=dz=sp=0;
           }else{
-            const path=waypointFor(s,s.x,s.z,tx_,tz_,.49,dt);
+            const path=waypointFor(s,s.x,s.z,tx_,tz_,.55,dt);
             dx=(path?.x??tx_)-s.x;dz=(path?.z??tz_)-s.z;sp=isBrute?4.4:4.9;facePlayer=false;
           }
         } else if(s.onTower && (!playerTower || Math.hypot(playerTower.x-s.onTower.x,playerTower.z-s.onTower.z)>1.0)){
@@ -20218,7 +20220,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
                 say("⚠️ Chieftain preparing SHOCKWAVE — JUMP (Space/A) or DODGE (Alt/L3)!",1400);
               }
             }
-            if(Math.abs(savageBaseY(s)-S.py)<1.65&&d<reach+.15&&s.cd<=0&&hasLOS&&!(s.stunT>0)&&!(s.slamWindup>0)){
+            if(Math.abs(savageBaseY(s)-S.py)<1.65&&d<reach+.15&&s.cd<=0&&hasLOS&&(s.onTower||clearPath(s.x,s.z,S.px,S.pz,.08))&&!(s.stunT>0)&&!(s.slamWindup>0)){
               const dmgBase=leader?(s.enraged?23:18)+Math.random()*8:isBrute?(13+Math.random()*7):(9+Math.random()*6);
               hurt(dmgBase*D.dmg, isBoss?"The Citadel Chieftain struck you down!":isBrute?"A savage brute smashed you!":"A savage struck you.", s);
               if(isBoss){ Aud.roar(s); shake=Math.min(1,shake+.55); } else Aud.warCry(1,s);
@@ -20309,15 +20311,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       if(s.relief&&S.rescueT>=0&&!S.inBunker&&!s.climbMode&&!s.onTower&&(!playerTower||d>25)&&d>5){
         const target=playerTower||S,tx=playerTower?target.disX:S.px,tz=playerTower?target.disZ:S.pz;
-        const route=waypointFor(s,s.x,s.z,tx,tz,.51,dt);
+        const route=waypointFor(s,s.x,s.z,tx,tz,.55,dt);
         dx=(route?.x??tx)-s.x;dz=(route?.z??tz)-s.z;sp=5.34;s.chase=true;facePlayer=false;
       }
       const seeking=!s.relief&&!s.recaptureMarch&&!perched&&!s.onTower&&!s.climbMode&&!playerTower&&!s.burning&&!godMode&&!S.inBunker&&
         ((!canEngage&&(s.huntT>0||s.provokedT>0&&!hasLOS&&!s.waterFleeT))||leader&&canEngage&&d>3&&!s.slamWindup);
       if(seeking){
-        const wp=waypointFor(s,s.x,s.z,S.px,S.pz,.525,dt);
+        const remember=!s.huntT&&!hasLOS&&s.lastSeenX!=null;
+        const tx=remember?s.lastSeenX:S.px,tz=remember?s.lastSeenZ:S.pz;
+        const wp=waypointFor(s,s.x,s.z,tx,tz,.55,dt);
         if(wp||!canEngage){
-          dx=(wp?.x??S.px)-s.x;dz=(wp?.z??S.pz)-s.z;sp=leader?5.6:5.1;facePlayer=!wp;
+          dx=(wp?.x??tx)-s.x;dz=(wp?.z??tz)-s.z;sp=leader?5.6:5.1;facePlayer=!wp&&!remember;
         }
         s.chase=true;
       }
@@ -20325,91 +20329,33 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(dodging){dx=s.sideX;dz=s.sideZ;sp=s.sideSpeed;facePlayer=true;}
       if(s.biteSlow>0)sp*=.55;
       if(s.stunT>0)sp=0;
-      s.evadeT=Math.max(0,(s.evadeT||0)-dt);
-      const prevSX=s.x, prevSZ=s.z;
+      const prevSX=s.x,prevSZ=s.z;
       const len=Math.hypot(dx,dz);
       if(len>.001){
-        dx/=len; dz/=len;
-        if(!s.relief&&!seeking&&!leader&&!s.recaptureMarch&&!dodging&&s.evadeT>0&&!perched){
-          const ca=Math.cos(s.evadeAng||1.2), sa=Math.sin(s.evadeAng||1.2);
-          const ndx=dx*ca-dz*sa, ndz=dx*sa+dz*ca; dx=ndx; dz=ndz;
-        }
-        if(!s.relief&&!seeking&&!leader&&!s.recaptureMarch&&!dodging&&!s.burning&&!perched){
-          const [sdx,sdz]=steerAroundFires(s.x,s.z,dx,dz,3.8);
-          const sl=Math.hypot(sdx,sdz); if(sl>.001){ dx=sdx/sl; dz=sdz/sl; }
-        }
         if(sp>0&&!perched&&s.onTower){
           const tw=s.onTower;
-          const nx_=s.x+dx*sp*dt, nz_=s.z+dz*sp*dt;
+          const nx_=s.x+dx/len*sp*dt, nz_=s.z+dz/len*sp*dt;
           const cR=Math.cos(tw.rot||0), sR=Math.sin(tw.rot||0);
           const rdx=nx_-tw.x, rdz=nz_-tw.z;
-          let lx_=clamp(rdx*cR-rdz*sR, -tw.half, tw.half);
-          let lz_=clamp(rdx*sR+rdz*cR, -tw.half, tw.half);
+          const lx_=clamp(rdx*cR-rdz*sR, -tw.half, tw.half);
+          const lz_=clamp(rdx*sR+rdz*cR, -tw.half, tw.half);
           s.x=tw.x+lx_*cR+lz_*sR;
           s.z=tw.z-lx_*sR+lz_*cR;
         } else if(sp>0&&!perched){
-          let moved=false;
-          /* Rază de coliziune limitată (max 0.50m) ca Boss-ul să încapă lejer printre toate structurile din Citadelă */
-          const moveRad=Math.min(0.50, 0.44*(s.baseScale||1));
-          const sdSide=s.evadeDir||(s.flankSign||1);
-          /* Look ahead 2.6m: only steer around deep water (savages can wade in shallow water!) */
-          if(heightAt(s.x+dx*2.6, s.z+dz*2.6) < -0.52){
-            for(const wa of [sdSide*0.72, sdSide*1.25, -sdSide*0.72, -sdSide*1.25]){
-              const cw=Math.cos(wa), sw=Math.sin(wa);
-              const wdx=dx*cw-dz*sw, wdz=dx*sw+dz*cw;
-              if(heightAt(s.x+wdx*2.6, s.z+wdz*2.6) > -0.45){
-                dx=wdx; dz=wdz; s.evadeDir=wa>=0?1:-1; break;
-              }
+          const radius=Math.min(.50,.44*(s.baseScale||1));
+          if(!dodging&&!s.burning&&!s.recaptureMarch&&!s.relief&&!seeking&&(!canEngage||!playerTower&&!playerInWater)){
+            // Investigation and patrol vectors point at the actual remembered
+            // destination. A strafe or a retreat has no fixed goal.
+            const closing=canEngage&&d>(isArcher?22:2.4)&&dx*dirToPx+dz*dirToPz>.5;
+            const travelling=!canEngage&&!facePlayer&&!s.waterFleeT&&len>1;
+            if(closing||travelling){
+              const tx=closing?S.px:s.x+dx,tz=closing?S.pz:s.z+dz;
+              const p=waypointFor(s,s.x,s.z,tx,tz,radius+.06,dt);
+              if(p){dx=p.x-s.x;dz=p.z-s.z;facePlayer=false;}
             }
           }
-          /* Testăm întâi direcția preferată consistentă (optimizat la 4 unghiuri pentru FPS mare în Cetate) */
-          const tryAngles=canEngage?[0, sdSide*0.62, -sdSide*0.62, sdSide*1.32]:[0, sdSide*0.68, sdSide*1.45, -sdSide*0.75];
-          for(const ang of tryAngles){
-            const ca=Math.cos(ang), sa=Math.sin(ang);
-            const tdx=dx*ca-dz*sa, tdz=dx*sa+dz*ca;
-            const nx=s.x+tdx*sp*dt, nz=s.z+tdz*sp*dt;
-            if(heightAt(nx,nz)>-0.56&&Math.hypot(nx,nz)<RADIUS-2&&(s.burning||stepAvoidsFire(s.x,s.z,nx,nz,2.35))){
-              const [rx,rz]=resolveSolidCollisions(nx,nz,moveRad,true);
-              if((s.burning||stepAvoidsFire(s.x,s.z,rx,rz,2.20))&&Math.hypot(rx-s.x,rz-s.z)>sp*dt*.28){
-                s.x=rx; s.z=rz; dx=tdx; dz=tdz; moved=true;
-                /* Dacă a trebuit să ocolească un obstacol, menține unghiul de ocolire 0.65s ca să treacă complet pe lângă el */
-                if(Math.abs(ang)>0.42&&s.evadeT<=0){
-                  s.evadeDir=ang>=0?1:-1;
-                  s.evadeAng=ang*0.85;
-                  s.evadeT=0.65;
-                }
-                break;
-              }
-            }
-          }
-          if(!moved){
-            s.stuckT=(s.stuckT||0)+dt;
-            if(s.evadeT<=0){
-              s.evadeDir=-(s.evadeDir||1);
-              s.evadeAng=s.evadeDir*1.35;
-              s.evadeT=1.15;
-            }
-            if(s.stuckT>0.52){
-              /* Deblocare lină dacă rămâne prins între obiecte (inclusiv în luptă) */
-              const escX=s.inCitadel?(CITADEL.x-s.x):(S.px-s.x);
-              const escZ=s.inCitadel?(CITADEL.z-s.z):(S.pz-s.z);
-              const el=Math.hypot(escX,escZ)||1;
-              const [ux,uz]=resolveSolidCollisions(s.x+(escX/el)*0.45, s.z+(escZ/el)*0.45, moveRad, true, true);
-              if(heightAt(ux,uz)>-0.56){ s.x=ux; s.z=uz; }
-              s.evadeDir=-(s.evadeDir||1);
-              s.evadeAng=s.evadeDir*1.45;
-              s.evadeT=1.2;
-              if(!canEngage){
-                if(s.inCitadel){
-                  s.campSpot={x:CITADEL.x+(Math.random()-.5)*4, z:CITADEL.z+(Math.random()-.5)*4, lx:CITADEL.x, lz:CITADEL.z};
-                  s.tx=s.campSpot.x; s.tz=s.campSpot.z; s.tt=5;
-                } else { s.campSpot=null; s.tt=0; }
-              }
-              s.stuckT=0;
-            }
-          } else {
-            s.stuckT=Math.max(0,(s.stuckT||0)-dt*2);
-          }
+          [s.x,s.z]=moveOnGround(s,s.x,s.z,dx,dz,sp,dt,radius);
+          dx=s.x-prevSX;dz=s.z-prevSZ;
         }
         const movedNow=Math.hypot(s.x-prevSX,s.z-prevSZ)/Math.max(dt,0.001);
         if(facePlayer||movedNow>0.18||sp===0){
@@ -21707,7 +21653,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(shot){filmFrame(dt,false);return;}
     S.stats.played=(S.stats.played||0)+Math.max(0,realDt);
     if(S.deathPending)return;if(S.hp<=0&&!ended&&!godMode){loseLife();return;}
-    elapsed+=dt;
+    elapsed+=dt;trailBudget=3;
     if(!devFreezeTime) S.time+=dt;
     for(const a of animals){
       if(a.poisonT>0)tickVenom(a,realDt);
