@@ -13706,7 +13706,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         return null;
       };
       const cIdle=prepClip(findClip([/^idle$/i, /idle_a/i, /idle/i, /breath/i, /stand/i]), false);
-      const cWalk=prepClip(findClip([/^walk$/i, /walking_a/i, /walk/i, /trot/i]), false);
+      /* Walking_B keeps the Citadel chief steady through each step. */
+      const bossWalk=ent.role==="boss" && findClip([/^Walking_B$/i]);
+      const cWalk=prepClip(bossWalk || findClip([/^walk$/i, /walking_a/i, /walk/i, /trot/i]), false);
       const cRun=prepClip(findClip([/^run$/i, /running_a/i, /gallop/i, /run/i, /sprint/i]), false);
       const cAtk=prepClip(findClip([/^attack$/i, /melee_attack/i, /ranged_shoot/i, /attack/i, /bite/i, /chop/i]), false);
       const cDead=prepClip(findClip([/^death$/i, /death_a/i, /death/i, /die/i]), true);
@@ -14168,9 +14170,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           });
         }
       }, undefined, ()=>{});
-      /* Căpetenia Citadelei (Boss): 2.19m * 1.52 (baseScale) * 0.76 = 2.53m impunător */
+      /* Căpetenia Citadelei (Boss): 2.19m * 1.52 (baseScale) * 0.874 = 2.91m impunător */
       loader.load(URLS.boss, gltf=>{
-        savages.filter(s=>s.role==="boss").forEach(s=>attachRiggedGLB(s, gltf, 0.76, 0, null, 1.88));
+        savages.filter(s=>s.role==="boss").forEach(s=>attachRiggedGLB(s, gltf, 0.874, 0, null, 1.88));
       }, undefined, ()=>{});
       /* Gardianul Buncărului (Cavaler Schelet blindat GLB distinct de Căpetenia Citadelei) */
       loader.load(URLS.bunkerBoss, gltf=>{
