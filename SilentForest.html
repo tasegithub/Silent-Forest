@@ -10616,7 +10616,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     txLead=mesh(cable,black,tower,false);txLead.frustumCulled=false;
     const tip=new THREE.Vector3(),root=new THREE.Vector3(.042,8.91,-.65);
     resetLead=()=>{
-      tip.set(0,-.096,0).applyQuaternion(txMic.quaternion).add(txMic.position);
+      tip.set(0,-.096,0).multiply(txMic.scale).applyQuaternion(txMic.quaternion).add(txMic.position);
       for(let i=0;i<=count;i++){
         const u=i/count,s=Math.sin(Math.PI*u),a=u*turns*Math.PI*2,k=.014*Math.min(1,8*s);
         const x=root.x+(tip.x-root.x)*u+k*Math.sin(a);
@@ -21324,7 +21324,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   film.innerHTML=`<style>
     #film{display:none;position:fixed;inset:0;z-index:200;pointer-events:auto;color:#fdf4df;text-align:center;background:linear-gradient(#000 0 6%,transparent 6% 94%,#000 94%)}
     .cinematic #film{display:block}
-    #film::before{content:"";position:absolute;inset:6% 0;box-shadow:inset 0 0 13vw #170e0547;pointer-events:none}
+    .cinematic :is(#grade,#flash,#cold,#bolt,#redmoon,#insane,#swimFx,#underwaterFx,#oxyBar,#lootPopup){visibility:hidden!important}
+    #film::before{content:"";position:absolute;inset:6% 0;box-shadow:inset 0 0 9vw #080e1533;pointer-events:none}
     .cinematic #vpad,.cinematic #hud,.cinematic #touchControls,.cinematic #perfHud,.cinematic #godBadge,.cinematic #sunGlare,.cinematic #crosshair{visibility:hidden!important}
     #filmVeil,#filmText{position:absolute;inset:0;background:#000}
     #filmText{display:flex;flex-direction:column;align-items:center;justify-content:center;font:normal clamp(32px,6vw,104px)/1.12 Georgia,serif;letter-spacing:.04em;background:none;padding:4vh}
@@ -21334,9 +21335,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     #filmText .record{display:flex;gap:3.1vw;border-block:1px solid #98876666;padding:2vh 0;margin:3vh 0 1vh}
     #filmText .record span{display:block;font:500 clamp(13px,2.1vw,32px) monospace;letter-spacing:0}
     #filmText .record b{display:block;font:600 clamp(9px,1vw,14px) system-ui;letter-spacing:.07em;color:#d3be97;margin-bottom:.4em}
-    #filmLine{position:absolute;bottom:10%;left:50%;width:max-content;max-width:78vw;transform:translateX(-50%);font:500 clamp(14px,1.63vw,27px)/1.4 system-ui;background:#06100ec4;border-radius:2px;padding:.4em 1em;text-shadow:0 1px 3px black}
+    #filmLine{position:absolute;bottom:10%;left:50%;width:max-content;max-width:78vw;transform:translateX(-50%);font:500 clamp(14px,1.63vw,27px)/1.4 system-ui;color:#fffaf1;text-shadow:0 1px 2px #000,0 2px 6px #000,0 0 14px #000;padding:.32em 1.2em;background:linear-gradient(90deg,transparent,#080d1380 12% 88%,transparent)}
     #filmLine:empty{display:none}
-    #film button{position:absolute;right:2%;bottom:1%;min-height:25px;padding:5px 11px;background:#090e0e80;color:#efdebf;border:1px solid #dccaa453;font:11px system-ui;border-radius:2px}
+    @media (max-width:530px){
+      #filmText .record{flex-wrap:wrap;justify-content:center;gap:1.5em 1.3em;font-size:12px}
+      #filmText .record span{min-width:23%}
+      #filmLine{max-width:92vw}
+    }
+    #film button{position:absolute;right:2%;bottom:1%;min-height:25px;padding:5px 11px;background:transparent;color:#eee4d5bc;border:0;font:11px system-ui;letter-spacing:.06em;cursor:pointer;text-shadow:0 1px 4px #000}
   </style><div id="filmVeil"></div><div id="filmText"></div><div id="filmLine"></div><button id="filmSkip">Skip scene &nbsp; Enter / A</button>`;
   document.body.append(film);
   $('filmSkip').onclick=skipShot;
@@ -21352,7 +21358,131 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     return '<small>Silent Forest &nbsp; / &nbsp; Search and rescue</small><strong>Run record</strong><div class="record">'+stats.map(([k,v])=>'<span><b>'+k+'</b>'+v+'</span>').join('')+'</div>';
   }
   function completed(){return OBJ_BASE.filter(([n,test],i)=>test()||S.reached?.[i]).length+2;}
-  function frameView(x,y,z,X,Y,Z,f){
+  // Reuse the HDR colour/depth buffers, bloom and anti-aliasing. Only the
+  // live story frames use this lens, with focus measured along the view axis.
+  const moonHaze=new THREE.Color(0x395275);
+  let filmLens;
+  function makeFilmLens(){
+    return new ShaderPass({
+      name:'StoryLens',
+      defines:{TAPS:coarse?10:18},
+      uniforms:{
+        tDiffuse:{value:null},depth:{value:null},clip:{value:new THREE.Vector2()},
+        lens:{value:new THREE.Vector3()},aspect:{value:1},exposure:{value:1},
+        air:{value:new THREE.Color()},mist:{value:0},grain:{value:0},sun:{value:new THREE.Vector3()},horizon:{value:new THREE.Vector3()}
+      },
+      vertexShader:CinematicFinalShader.vertexShader,
+      fragmentShader:`
+        varying vec2 vUv;
+        uniform sampler2D tDiffuse,depth;
+        uniform vec2 clip;
+        uniform vec3 lens,air,sun,horizon;
+        uniform float aspect,exposure,mist,grain;
+        const vec3 luma=vec3(.2126,.7152,.0722);
+        float distanceAt(vec2 p){
+          float d=texture2D(depth,p).r;
+          return clip.x*clip.y/(clip.y-d*(clip.y-clip.x));
+        }
+        float noise(vec2 p){
+          return fract(52.982*fract(dot(p,vec2(.06711056,.00583715))));
+        }
+        void main(){
+          float z=distanceAt(vUv);
+          // Thin-lens circle of confusion. Reject taps across sharp silhouettes.
+          float radius=min(.012,max(0.,abs(1.-lens.x/z)-lens.y)*lens.z);
+          vec2 scale=vec2(1./aspect,1.);
+          vec3 hdr=texture2D(tDiffuse,vUv).rgb;
+          if(radius>.00036){
+            float a=noise(gl_FragCoord.xy)*6.283185;
+            vec2 ray=vec2(cos(a),sin(a))*radius;
+            float sum=1.;
+            for(int i=0;i<TAPS;i++){
+              ray=mat2(-.73737,.67549,-.67549,-.73737)*ray;
+              vec2 uv=vUv+ray*scale*sqrt((float(i)+.5)/float(TAPS));
+              float sampleZ=distanceAt(uv);
+              float w=1.-smoothstep(.08,.29,abs(lens.x/sampleZ-lens.x/z));
+              vec3 c=texture2D(tDiffuse,uv).rgb;
+              w*=1.+min(1.6,dot(c,luma)*.42);
+              hdr+=w*c;sum+=w;
+            }
+            hdr/=sum;
+          }
+          // Paired depth samples darken contacts without shading flat sloping surfaces.
+          if(z<26.){
+            float occ=0.;
+            vec2 d=scale*clamp(.046/z,.002,.009);
+            for(int i=0;i<4;i++){
+              float h=distanceAt(vUv+d)-z,k=distanceAt(vUv-d)-z;
+              occ+=smoothstep(.002,.025,-h-k)*(1.-smoothstep(.05,.34,max(abs(h),abs(k))));
+              d=mat2(.7071,.7071,-.7071,.7071)*d;
+            }
+            hdr*=1.-occ*.083*(1.-smoothstep(13.,26.,z));
+          }
+          float haze=(1.-exp(-mist*max(0.,z-lens.x)))*(1.-smoothstep(320.,820.,z));
+          float elevation=horizon.x*(2.*vUv.y-1.)+horizon.y;
+          float skyMist=horizon.z*smoothstep(480.,1030.,z)*(1.-smoothstep(.03,.48,elevation));
+          hdr=mix(hdr,air,haze*.47+skyMist*.53);
+          // Light through the meadow canopy. Only gaps with sky behind them scatter.
+          if(sun.z>0.){
+            vec2 delta=sun.xy-vUv;
+            float rays=0.;
+            for(int i=0;i<8;i++){
+              float t=(float(i)+noise(gl_FragCoord.xy))*.109;
+              rays+=smoothstep(72.,115.,distanceAt(vUv+delta*t))*(1.-t);
+            }
+            hdr+=vec3(1.,.58,.24)*rays*.072*exp(-3.*length(delta*vec2(aspect,1.)))*smoothstep(2.,9.,z);
+          }
+          // Compress hot highlights before grading the warm key and cool shadows.
+          vec3 c=max(vec3(0.),hdr*exposure);
+          c=clamp((c*(2.51*c+.03))/(c*(2.43*c+.59)+.14),0.,1.);
+          float y=dot(c,luma);
+          c=mix(vec3(y),c,.87);
+          c*=mix(vec3(.90,1.,1.09),vec3(1.045,1.,.933),smoothstep(.02,.75,y));
+          vec2 p=vUv-.5;
+          c=c*(1.-.66*dot(p,p))+vec3(.003,.005,.007);
+          vec3 srgb=mix(c*12.92,1.055*pow(c,vec3(1./2.4))-.055,step(vec3(.0031308),c));
+          float n=noise(gl_FragCoord.xy+grain)+noise(gl_FragCoord.yx-grain)-1.;
+          gl_FragColor=vec4(srgb+n*.013,1.);
+        }`
+    });
+  }
+  function drawStory(world){
+    const park=world!==scene;
+    if(park||isSoftwareGL)renderer.shadowMap.needsUpdate=true;
+    const draw=()=>park?composer.render():renderFrame();
+    if(!composerActive||!GFX_PRESETS[settings.gfx].postFX){
+      if(park)renderer.render(world,camera);else renderFrame();
+      return;
+    }
+    filmLens??=makeFilmLens();
+    const u=filmLens.uniforms;
+    u.clip.value.set(camera.near,camera.far);
+    u.aspect.value=camera.aspect;
+    u.depth.value=composer.readBuffer.depthTexture;
+    u.lens.value.set(shot.focus,shot.range,shot.iris);
+    u.air.value.copy(world.fog.color);
+    const night=park?0:skyU.uNightMix.value,view=camera.matrixWorld.elements;
+    u.air.value.lerp(moonHaze,.57*night);
+    u.horizon.value.set(view[5]/camera.projectionMatrix.elements[5],-view[9],night);
+    u.grain.value=Math.floor(shot.t*24);
+    const sunUV=u.sun.value;
+    if(park){
+      sunUV.set(.29,.196,-1).normalize().multiplyScalar(132).project(camera);
+      sunUV.set(sunUV.x*.5+.5,sunUV.y*.5+.5,1);
+    }else sunUV.z=0;
+    u.mist.value=park?.005:shot.name==='call'&&shot.t<6.78?.018:.0055;
+    u.exposure.value=park?.91:1.03+.58*night;
+    const passes=composer.passes,grade=passes.indexOf(finalPass),render=passes[0];
+    const previous=render.scene;
+    try{
+      render.scene=world;passes[grade]=filmLens;
+      draw();
+    }finally{
+      passes[grade]=finalPass;render.scene=previous;
+    }
+  }
+  function frameView(x,y,z,X,Y,Z,f,focus=0,range=.085,iris=.014){
+    shot.focus=focus||Math.hypot(x-X,y-Y,z-Z);shot.range=range;shot.iris=iris;
     camera.position.set(x,y,z);camera.lookAt(X,Y,Z);
     const fit=Math.max(1,1.38/camera.aspect);
     camera.fov=Math.min(103,360/Math.PI*Math.atan(Math.tan(f*Math.PI/360)*fit));
@@ -21360,6 +21490,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function startShot(name){
     const continuing=!!shot;
+    if(shot?.light)scene.remove(shot.light);
+    shot?.effects?.release();
     if(shot?.dogPose){
       const {g,p,q,v}=shot.dogPose;
       g.position.copy(p);g.quaternion.copy(q);g.visible=v;
@@ -21376,19 +21508,44 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       hand.visible=leftSwimArm.visible=fpBowRig.visible=false;
       camera.layers.enable(0);
     }
+    if(name==='call'||name==='lift'){
+      shot.light=new THREE.PointLight(0xb8dbff,1,5,2);scene.add(shot.light);
+    }
     $('filmVeil').style.opacity=1;$('filmLine').textContent='';
     $('filmText').innerHTML=name==='year'?'1 Year Later':name==='end'?'<small>Silent Forest</small>THE END':'';
-    if(name==='call')towerLantern.intensity=15;
+    if(name==='call'){
+      shot.handset=radioHandset();
+      shot.lamp=towerLantern.intensity;
+      towerLantern.intensity=5.6;
+      // Preserve the original pose even for tracks constant throughout the idle clip.
+      shot.pose=[];
+      playerModel.glb?.traverse(o=>{
+        if(o.isBone)shot.pose.push([o,o.quaternion.clone()]);
+        if(o.isMesh&&o.material.name==='Vanguard_VisorMat'){
+          shot.visor={o,material:o.material};
+          o.material=o.material.clone();o.material.map=null;
+          o.material.color.setHex(0x214051);o.material.roughness=.19;o.material.metalness=.64;
+        }
+      });
+    }
     if(name==='lift'){
-      flight(0);hatch.visible=true;
+      flight(0);hatch.visible=true;shot.effects=liftEffects();
       const g=shot.dog?.group;
       if(g)shot.dogPose={g,p:g.position.clone(),q:g.quaternion.clone(),v:g.visible};
     }
-    if(name==='year'){Aud.silence();hatch.visible=downwash.visible=false;}
+    if(name==='year'){Aud.silence();hatch.visible=false;cabinLamp.intensity=0;}
     if(name==='park'){meadow=makePark(shot.dog);Aud.park(true);}
     if(name==='end'){Aud.park(false);if(meadow)meadow.release();meadow=null;}
   }
   function exitFilm(){
+    if(shot.name==='call'){
+      scene.remove(shot.light);
+      for(const [bone,rotation] of shot.pose)bone.quaternion.copy(rotation);
+      if(shot.visor){
+        const {o,material}=shot.visor;o.material.dispose();o.material=material;
+      }
+      shot.handset.release();txMic.scale.setScalar(1);towerLantern.intensity=shot.lamp;
+    }
     shot=null;S.sequence=null;
     document.body.classList.remove('cinematic');
     camera.fov=fov=activeBaseFov();camera.updateProjectionMatrix();
@@ -21429,12 +21586,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(!live)return;
     if(n==='park'){
       meadow.step(t,dt);
-      if(draw){renderer.shadowMap.needsUpdate=true;renderer.render(meadow.world,camera);}
+      if(draw)drawStory(meadow.world);
       return;
     }
     if(n==='call')radioShot(t,dt);else liftShot(t,dt);
     Aud.filmEar();
-    if(draw){updateSky(simNow);renderFrame();}
+    if(draw){updateSky(simNow);drawStory(scene);}
   }
   function hero(x,y,z,yaw,dt,walking){
     const m=playerModel,g=m.group;
@@ -21448,52 +21605,161 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(want!==m.curAct){m.acts[m.curAct]?.fadeOut(.14);m.acts[want]?.reset().fadeIn(.14).play();m.curAct=want;}
     m.mixer?.update(dt);
   }
-  // Rotate each joint in world space from elbow to wrist, then shoulder to elbow.
-  const ikFrom=new THREE.Vector3(),ikTo=new THREE.Vector3(),ikJoint=new THREE.Vector3(),ikDelta=new THREE.Quaternion(),ikWorld=new THREE.Quaternion(),ikInv=new THREE.Quaternion();
-  function touchPanel(side,goal,b=playerModel.bones,iterations=5){
-    const hand=b[side+'Hand'],fore=b[side+'Fore'],arm=b[side+'Arm'];if(!hand||!arm||!fore)return;
-    for(let k=0;k<iterations;k++)for(const joint of [fore,arm]){
-      joint.getWorldPosition(ikJoint);hand.getWorldPosition(ikFrom).sub(ikJoint).normalize();ikTo.subVectors(goal,ikJoint).normalize();
-      ikDelta.setFromUnitVectors(ikFrom,ikTo);joint.parent.getWorldQuaternion(ikWorld);
-      ikDelta.premultiply(ikInv.copy(ikWorld).invert()).multiply(ikWorld);joint.quaternion.premultiply(ikDelta);
+  // Close-up insert. Keep the original grille, switch and lead on the handset.
+  function radioHandset(){
+    const body=txMic.children[0],original=body.geometry;
+    const outline=new THREE.Shape();
+    outline.moveTo(-.031,-.068);outline.lineTo(.031,-.068);
+    outline.quadraticCurveTo(.041,-.068,.041,-.056);outline.lineTo(.041,.056);
+    outline.quadraticCurveTo(.041,.068,.028,.068);outline.lineTo(-.028,.068);
+    outline.quadraticCurveTo(-.041,.068,-.041,.056);outline.lineTo(-.041,-.056);
+    outline.quadraticCurveTo(-.041,-.068,-.031,-.068);
+    body.geometry=new THREE.ExtrudeGeometry(outline,{depth:.05,bevelThickness:.005,bevelSize:.005,
+      bevelSegments:4,curveSegments:5}).translate(0,0,-.025);
+    const insert=new THREE.Group();txMic.add(insert);
+    const rim=new THREE.MeshStandardMaterial({color:0x83929a,metalness:.74,roughness:.37});
+    const signal=new THREE.MeshBasicMaterial({color:0x23282b});
+    for(const x of [-.032,.032])for(const y of [-.035,.058]){
+      const screw=mesh(new THREE.CylinderGeometry(.0023,.0029,.0024,8),rim,insert,false);
+      screw.rotation.x=Math.PI/2;screw.position.set(x,y,-.035);
     }
+    mesh(new THREE.CylinderGeometry(.009,.011,.004,24),rim,insert,false).position.set(-.021,.074,0);
+    mesh(new THREE.CylinderGeometry(.007,.007,.003,24),signal,insert,false).position.set(-.021,.077,0);
+    for(let i=0;i<4;i++)mesh(new THREE.BoxGeometry(.002,.003,.026),body.material,insert,false).position.set(.005+i*.006,.073,0);
+    return {signal,release(){
+      body.geometry.dispose();body.geometry=original;
+      insert.removeFromParent();insert.children.forEach(o=>o.geometry.dispose());
+      signal.dispose();rim.dispose();
+    }};
   }
-  const goal=new THREE.Vector3();
+  // The lookout faces -Z. Solve in metres, outside the non-uniformly scaled tower.
+  // Local +Y runs down each bone and +X points out of the back of the glove.
+  const radioPose=(()=>{
+    const V=THREE.Vector3,axis=new V(),pole=new V(),shoulder=new V(),upper=new V(),lower=new V();
+    const normal=new V(),right=new V(),up=new V(),front=new V(),basis=new THREE.Matrix4();
+    const inv=new THREE.Quaternion(),world=new THREE.Quaternion(),angles=new THREE.Euler();
+    const wrist=new V(),tip=new V(),mouth=new V(),palm=new V(),fingers=new V();
+    function orient(joint){
+      if(!joint)return;
+      joint.parent.getWorldQuaternion(inv).invert();
+      joint.quaternion.multiplyQuaternions(inv,world);
+    }
+    function lean(joint,pitch,turn,roll){
+      world.setFromEuler(angles.set(pitch,Math.PI-turn,roll,'YXZ'));
+      orient(joint);
+    }
+    function align(joint,y,x){
+      up.copy(y).normalize();
+      front.crossVectors(x,up).normalize();right.crossVectors(up,front);
+      world.setFromRotationMatrix(basis.makeBasis(right,up,front));
+      orient(joint);
+    }
+    function reach(side,grip){
+      const b=playerModel.bones,key=side<0?'l':'r';
+      const arm=b[key+'Arm'],fore=b[key+'Fore'],hand=b[key+'Hand'];
+      if(!arm||!fore||!hand)return;
+      arm.getWorldPosition(shoulder);
+      const a=fore.getWorldPosition(upper).distanceTo(shoulder);
+      const c=hand.getWorldPosition(lower).distanceTo(upper);
+      axis.subVectors(wrist,shoulder);
+      const d=clamp(axis.length(),Math.abs(a-c)+.005,a+c-.004);
+      axis.normalize();
+      // Keep the two elbows outside the ribs and below the raised microphone.
+      pole.set(side*(.64-.26*grip),-.92-.56*grip,.77);
+      pole.addScaledVector(axis,-pole.dot(axis)).normalize();
+      const along=(a*a-c*c+d*d)/(2*d);
+      upper.copy(axis).multiplyScalar(along).addScaledVector(pole,Math.sqrt(Math.max(0,a*a-along*along)));
+      lower.copy(axis).multiplyScalar(d).sub(upper);
+      normal.crossVectors(pole,axis).multiplyScalar(side);
+      align(arm,upper,normal);
+      align(fore,lower,normal.lerp(palm,.48));
+      align(hand,fingers,palm);
+      for(const bone of b[key+'Fingers']||[]){
+        const bend=bone.name.endsWith('1')?.56:bone.name.endsWith('2')?.94:.58;
+        const curl=side<0&&!bone.name.includes('Index')?.63+.36*grip:grip;
+        bone.rotation.set(0,0,.06+curl*bend);
+      }
+    }
+    return (t,press,withdraw,pick)=>{
+      const b=playerModel.bones;
+      if(!b.head)return;
+      const shift=smooth(.85,4.25,t),reachMic=smooth(3.4,4.24,t)*(1-pick);
+      const roll=-.32+.52*shift+.21*reachMic;
+      const bend=.38+.23*reachMic-.33*pick;
+      lean(b.spine0,bend*.86,.21,roll);
+      lean(b.spine,bend+.09,.05,roll);
+      lean(b.spine2,bend+.17,-.09+.32*shift-.46*reachMic,roll*.44);
+      lean(b.head,.73-.67*pick-.12*smooth(6.17,6.7,t)+.025*Math.sin(t*3),-.58+.94*shift-.29*pick+.24*smooth(6.17,6.7,t),.035);
+      // Follow the actual sliding faces, easing out before moving to the next socket.
+      const first=Math.floor(press);
+      consoleParts[first].getWorldPosition(tip);
+      if(first<2)tip.lerp(consoleParts[first+1].getWorldPosition(wrist),press-first);
+      const arc=Math.sin((press-first)*Math.PI);
+      fingers.set(-.21+.29*press-.42*withdraw,-.32,-1).normalize();
+      palm.set(-.36,1,0).normalize();
+      wrist.copy(tip).addScaledVector(fingers,-.234);
+      wrist.x-=.026;wrist.y+=.027+.061*arc;wrist.z+=.109+.058*arc;
+      wrist.lerp(tip.set(TOWER.x-.42,deckY+.97,TOWER.z-.684),withdraw);
+      reach(-1,.04+.32*arc+.52*withdraw);
+
+      const take=smooth(3.38,4.2,t)*(1-smooth(8.22,8.6,t));
+      b.head.getWorldPosition(mouth);
+      mouth.x+=.087;mouth.y-=.014;mouth.z-=.25;
+      tower.worldToLocal(mouth);
+      txMic.position.set(.249,8.953,-.635).lerp(mouth,pick);
+      txMic.position.z+=.068*Math.sin(Math.PI*pick);
+      txMic.rotation.set(-.16*pick,-.34*pick,-.14*pick);
+      txMic.scale.setScalar(.78);
+      // Lock the grip to the handset, with the thumb on the push-to-talk side.
+      txMic.getWorldPosition(wrist);
+      fingers.set(-.34*pick,-.54+.53*take+1.05*pick,-1).normalize();
+      palm.set(1,0,.16*pick).normalize();
+      wrist.addScaledVector(palm,.074).addScaledVector(fingers,-.118);
+      wrist.lerp(tip.set(TOWER.x+.218,deckY+1.02,TOWER.z-.687),1-take);
+      reach(1,.29+.77*smooth(4.05,4.32,t)*(1-smooth(8.14,8.42,t)));
+    };
+  })();
   function radioShot(t,dt){
     const x=TOWER.x,y=deckY,z=TOWER.z;
-    const lean=smooth(0,1.65,t)-smooth(3.6,4.8,t);
-    hero(x-.34+.09*lean,y,z-.39-.048*lean,Math.PI,dt,false);
-    const bones=playerModel.bones;
-    if(bones.head)bones.head.rotateX(.24-.29*smooth(3.8,5.2,t));
-    const index=Math.min(2,Math.floor(Math.max(0,t-.45)/1.35));
+    const press=smooth(1.22,1.79,t)+smooth(2.49,3.06,t);
+    const withdraw=smooth(3.83,4.54,t);
+    const pick=smooth(4.32,5.17,t)*(1-smooth(7.34,8.14,t));
+    hero(x-.112,y,z-.54,Math.PI,dt,false);
     for(let i=0;i<3;i++){
-      const u=smooth(.45+i*1.35,1.68+i*1.35,t);
+      const u=smooth(.48+i*1.27,1.14+i*1.27,t);
       const card=consoleParts[i];card.visible=true;
-      card.position.set(-.427+.159*i,8.9+.022*Math.sin(u*Math.PI),-.58-.14*u);
+      card.position.set(-.427+.159*i,8.9,-.659-.061*u);
       if(u>=.92&&shot.last<i){shot.last=i;Aud.craft();}
     }
-    consoleParts[index].getWorldPosition(goal);goal.z+=.123;goal.y+=.014;
-    touchPanel('r',goal);
-    const pick=smooth(4.36,5.19,t)*(1-smooth(7.36,8.23,t));
-    txMic.position.set(.243-.333*pick,8.96+.388*pick,-.704+.189*pick);
-    txMic.rotation.set(-.19*pick,-.61*pick,-.18*pick);
-    resetLead();radioDisplay(t,t>4.28);
-    if(t>4.28){
-      txMic.getWorldPosition(goal);goal.z+=.075;goal.x+=.046;goal.y-=.062;touchPanel('l',goal);
-      for(const b of bones.lFingers||[])b.rotation.z=.72*pick;
+    radioPose(t,press,withdraw,pick);
+    const lit=smooth(4.07,4.27,t);
+    if(t<6.78){
+      shot.light.position.set(x+.18,y+1.39,z-1.49);
+      shot.light.color.setHex(lit>.5?0x93e6dd:0xc0d9ff);
+      shot.light.intensity=.66+lit*(.84+.085*Math.sin(t*17));
+    }else{
+      shot.light.position.set(x+3.6,y+5.7,z+4.48);
+      shot.light.color.setHex(0xa0c9ff);
+      shot.light.distance=15;shot.light.intensity=12+69*skyU.uNightMix.value;
     }
-    radioLed.material.color.setHex(t<4.36?0xf39532:0x7aff8e);
+    shot.handset.signal.color.setHex(t<4.14?0x23282b:t>4.4&&t<6.25?0xff3821:0x6eff93);
+    resetLead();radioDisplay(t,t>4.14);
+    radioLed.material.color.setHex(t<4.14?0xf39532:0x7aff8e);
     if(t>6.55)waveFlag(t);
     if(t>4.48&&shot.last<3){shot.last=3;Aud.radio();}
-    $('filmLine').textContent=t<4.25?'':t<6.25?'Ranger lookout to dispatch. Requesting extraction.':'Dispatch  /  We have your location. Rescue inbound.';
-    if(t<4.32){
-      const k=smooth(0,4.8,t);
-      frameView(x+.055+.34*k,y+1.43-.09*k,z-.65-.04*k,x-.45+.22*k,y+1.016,z-1.09,54);
-    }else if(t<6.56){
-      frameView(x+1.04-.09*(t-4.3),y+1.52,z-1.46+.12*(t-4.3),x-.24,y+1.39,z-.65,37);
+    $('filmLine').textContent=t<4.8?'':t<6.56?'Ranger lookout to dispatch. Requesting extraction.':'Dispatch  /  We have your location. Rescue inbound.';
+    if(t<2.77){
+      const k=smooth(0,3.6,t);
+      frameView(x+.055+.28*k,y+1.335-.065*k,z-.821+.075*k,x-.58+.265*k,y+.957,z-.983,40,0,.082,.024);
+    }else if(t<4.37){
+      const k=smooth(3.17,4.36,t);
+      frameView(x+.598+.225*k,y+1.43-.082*k,z-.592-.117*k,x-.084+.445*k,y+.977,z-.989,37,0,.09,.023);
+    }else if(t<6.78){
+      const k=smooth(4.37,7,t);
+      frameView(x+1.12-.146*k,y+1.395+.105*k,z-1.6+.1*k,x+.042,y+1.37+.107*k,z-.733,33,0,.104,.012);
     }else{
-      const k=t-6.56;
-      frameView(x+7.6+1.8*k,y+4.9+1.3*k,z+7.6+2*k,x,y+2.63,z,47);
+      const k=t-6.78;
+      frameView(x+5.7+1.65*k,y+3.5+1.48*k,z+8+2*k,x,y+2.88,z,43,0,.2,.006);
     }
   }
   // Boarding set in the AW101's local coordinates. Only the moving door and
@@ -21504,7 +21770,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   {
     const rubber=new THREE.MeshStandardMaterial({color:0x182224,roughness:.63});
     const yellow=new THREE.MeshStandardMaterial({color:0xf3a52e,roughness:.57});
-    const trim=new THREE.MeshStandardMaterial({color:0x56666c,roughness:.38,metalness:.48});
+    const trim=new THREE.MeshStandardMaterial({color:0x647076,roughness:.45,metalness:.41});
     const box=(g,m,x,y,z,w,h,d)=>{const o=mesh(boxGeoWorldUV(w,h,d,.56),m,g);o.position.set(x,y,z);return o};
     const rod=(g,m,r,...points)=>mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p))),18,r,8,false),m,g);
     const hatchSkin=(g,x,y,z,w,h,tex)=>{
@@ -21563,19 +21829,120 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     });
     hatchSkin(door,.041,-.26,0,1.11,.28,rescue);
     box(door,rubber,.067,-.014,-.44,.065,.049,.17);
+    // Sealed door seam, riveted runners and rubber tread on the sill.
+    for(const s of [-1,1]){
+      box(door,rubber,.034,0,s*.548,.012,1.34,.008);
+      for(let j=0;j<16;j++)box(door,M.steel,.041,-.62+j*.082,s*.522,.009,.014,.014);
+      for(let j=0;j<13;j++)box(door,M.steel,.041,s*.649,-.48+j*.08,.009,.014,.014);
+      box(door,trim,.064,.279,s*.326,.021,.459,.017);
+    }
+    for(let j=0;j<14;j++)box(door,rubber,.04,-.551,-.39+j*.06,.014,.074,.029).rotation.x=.41;
+    box(hatch,rubber,1.218,.57,3.36,.072,.021,1.05);
     for(const g of [steps,door])mergeStaticGroupByMaterial(g);
     mergeStaticGroupByMaterial(hatch,new Set([steps,door]));
   }
-  // A restrained rotor wash on the pad, visible even without shadow maps.
-  const downwash=(()=>{
-    const random=seededRandom(3849),g=new THREE.BufferGeometry(),a=[];
-    for(let i=0;i<720;i++){
-      const t=random()*6.283,r=3+random()*6.8;
-      a.push(Math.sin(t)*r,random()**2*1.25,Math.cos(t)*r);
+  // Sample the rotating blades across a shutter interval, using the real hubs,
+  // blade geometry and animation. Keep the normal flight materials untouched.
+  function liftEffects(){
+    const restore=[],angle=new THREE.Matrix4();
+    for(const blade of [heliMainRotorNode,heliTailRotorNode]){
+      if(!blade?.isMesh)continue;
+      const tail=blade===heliTailRotorNode,n=coarse?10:19,visible=blade.visible;
+      const mat=blade.material.clone();
+      mat.transparent=true;mat.depthWrite=false;mat.opacity=1.42/n;mat.forceSinglePass=true;
+      const sweep=new THREE.InstancedMesh(blade.geometry,mat,n);
+      for(let i=0;i<n;i++){
+        const a=(i/(n-1)-.5)*(tail?1.47:.46);
+        sweep.setMatrixAt(i,tail?angle.makeRotationX(a):angle.makeRotationY(a));
+      }
+      blade.visible=false;blade.parent.add(sweep);
+      restore.push(()=>{blade.visible=visible;sweep.removeFromParent();sweep.dispose();mat.dispose();});
     }
-    g.setAttribute('position',new THREE.Float32BufferAttribute(a,3));
-    const dust=new THREE.Points(g,new THREE.PointsMaterial({map:SPR,color:0xe2c196,size:.47,transparent:true,depthWrite:false}));
-    dust.visible=false;scene.add(dust);return dust;
+    heli.traverse(o=>{
+      if(!o.isMesh||!o.name.startsWith('AW101_AW101-'))return;
+      const original=o.material,paint=original.clone();o.material=paint;
+      const glass=o.name.includes('windows');
+      paint.roughness=glass?.13:.47;paint.metalness=glass?.63:.23;
+      if(glass){paint.map=null;paint.color.setHex(0x172f3d);}
+      restore.push(()=>{o.material=original;paint.dispose();});
+    });
+    const beacon=new THREE.Sprite(new THREE.SpriteMaterial({
+      map:SPR,color:0xff3821,blending:THREE.AdditiveBlending,transparent:true,depthWrite:false}));
+    beacon.position.copy(heliBeaconLed.position);beacon.scale.setScalar(1.16);heli.add(beacon);
+    restore.push(()=>{beacon.removeFromParent();beacon.material.dispose();});
+    const apron=new THREE.Group();scene.add(apron);
+    apron.position.set(HELI.x,HELI.y+.028,HELI.z);
+    function shadow(w,h){
+      const s=mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({
+        color:0x0d1013,map:SPR,transparent:true,depthWrite:false}),apron,false);
+      s.rotation.x=-Math.PI/2;return s;
+    }
+    const belly=shadow(8.9,19),boots=shadow(1.48,1.32),paws=shadow(2.93,1.41);
+    belly.position.z=2.35;
+    const rand=seededRandom(3849);
+    const drift=Array.from({length:110},()=>[rand()*6.283,rand(),.41+rand()*.44,rand()**2]);
+    const g=new THREE.BufferGeometry(),p=new THREE.BufferAttribute(new Float32Array(drift.length*3),3);
+    g.setAttribute('position',p);
+    const dust=new THREE.Points(g,new THREE.PointsMaterial({map:smoke.mat.map||SPR,color:0xe2d3b3,
+      size:2.47,transparent:true,depthWrite:false}));
+    dust.frustumCulled=false;apron.add(dust);
+    return {step(t,rise,bx,dog){
+      beacon.material.opacity=heliBeaconLed.material.color.r*.74;
+      apron.visible=t<11;
+      if(!apron.visible)return;
+      belly.material.opacity=.87*(1-smooth(0,.29,rise));
+      boots.position.set(bx,0,5.04);boots.material.opacity=.88*smooth(2.66,3.29,bx);
+      paws.visible=!!dog?.group.visible;
+      if(paws.visible){
+        paws.position.set(dog.group.position.x-HELI.x,0,4.89);
+        paws.material.opacity=.9*smooth(2.81,3.72,paws.position.x);
+      }
+      // The air is driven out from the hub and curls up at the rim of the pad.
+      for(let i=0;i<drift.length;i++){
+        const [a,phase,speed,h]=drift[i],u=(phase+t*speed)%1;
+        const r=2.3+u*9.8,theta=a+.56*u;
+        p.setXYZ(i,r*Math.sin(theta),-.35+(1.32*h+.19)*Math.sin(u*Math.PI),r*Math.cos(theta));
+      }
+      p.needsUpdate=true;
+      dust.material.opacity=(.061+.19*smooth(6.64,8.5,t))*(1-smooth(8.53,10.8,t));
+    },release(){
+      restore.forEach(fn=>fn());apron.removeFromParent();
+      for(const o of apron.children){o.geometry.dispose();o.material.dispose();}
+    }};
+  }
+  // Place each boot on successive treads, preserving the original walk's hip sway.
+  const climbAboard=(()=>{
+    const V=THREE.Vector3,hip=new V(),axis=new V(),knee=new V(),goal=new V(),pole=new V(),dir=new V();
+    const delta=new THREE.Quaternion(),q=new THREE.Quaternion(),inv=new THREE.Quaternion();
+    function aim(bone,child,from,to,weight){
+      child.getWorldPosition(dir).sub(from).normalize();
+      delta.setFromUnitVectors(dir,to.sub(from).normalize());
+      bone.parent.getWorldQuaternion(q);
+      delta.premultiply(inv.copy(q).invert()).multiply(q).multiply(bone.quaternion);
+      bone.quaternion.slerp(delta,weight);
+    }
+    return (step)=>{
+      const weight=smooth(-.84,-.19,step);
+      if(!weight)return;
+      for(const side of ['l','r']){
+        const b=playerModel.bones,thigh=b[side+'UpLeg'],shin=b[side+'Leg'],foot=b[side+'Foot'];
+        if(!thigh||!shin||!foot)continue;
+        const left=side==='l',stride=(step+(left?0:1))*.5,u=smooth(.48,1,stride-Math.floor(stride));
+        const index=2*Math.floor(stride)-(left?0:1);
+        // Before the first step the trailing foot is still on the pad.
+        const advance=Math.max(-1,index+2*u);
+        goal.set(HELI.x+2.84-.291*advance,HELI.y+.136+Math.min(.86,.215*(advance+1))+.16*Math.sin(u*Math.PI),
+          HELI.z+(left?5.15:4.94));
+        thigh.getWorldPosition(hip);
+        const a=shin.getWorldPosition(knee).distanceTo(hip),c=foot.getWorldPosition(dir).distanceTo(knee);
+        axis.subVectors(goal,hip);
+        const d=clamp(axis.length(),.15,a+c-.001),along=(a*a-c*c+d*d)/(2*d);
+        axis.normalize();pole.set(-1,0,0);pole.addScaledVector(axis,-pole.dot(axis)).normalize();
+        knee.copy(hip).addScaledVector(axis,along).addScaledVector(pole,Math.sqrt(Math.max(0,a*a-along*along)));
+        aim(thigh,shin,hip,knee,weight);
+        shin.getWorldPosition(knee);aim(shin,foot,knee,goal,weight);
+      }
+    };
   })();
   function liftShot(t,dt){
     const {x,y,z}=HELI,dog=shot.dog;
@@ -21587,17 +21954,25 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     heli.position.set(x,y+38*rise+68*f*f,z+sign*travel);
     heli.rotation.set(-.12*Math.sin(f*Math.PI),sign<0?Math.PI*smooth(8.2,13,t):0,.065*Math.sin(f*Math.PI*2),'YXZ');
     spin(dt);
+    const flying=smooth(7.9,11,t),night=skyU.uNightMix.value;
+    const sin=Math.sin(heli.rotation.y),cos=Math.cos(heli.rotation.y);
+    const side=5.2+2*flying+night*1.98*(1-flying),along=3.41-7*flying;
+    shot.light.position.set(side*cos+along*sin,4.4+3.5*flying,along*cos-side*sin).add(heli.position);
+    shot.light.intensity=17+flying*48+night*(24+39*flying);
+    shot.light.distance=10+10*flying;
     const close=smooth(6.65,7.79,t);
     hatch.visible=true;
     door.position.z=2.13+1.23*close;
     cabinLamp.intensity=3.6*(1-close);
-    steps.scale.setScalar(1-smooth(6.46,7.36,t));steps.visible=t<7.36;
-    downwash.visible=t<11;
-    downwash.position.set(x,y+.05,z);downwash.rotation.y=1.6*t;
-    downwash.scale.setScalar(1+.58*rise);
-    downwash.material.opacity=(.12+.25*smooth(6.6,8.4,t))*(1-smooth(8.4,11,t));
-    const b=clamp((t-1.62)/5,0,1),bx=6.85-5.31*b;
-    hero(x+bx,y+.87*smooth(3.05,1.73,bx),z+5.04,-Math.PI/2,dt,b>0);
+    steps.rotation.z=.58*smooth(6.56,6.97,t);
+    steps.position.x=1.18-1.03*smooth(6.79,7.37,t);steps.visible=t<7.37;
+    const step=(t-4.77)/.426;
+    const walk=clamp((t-1.28)/3.49,0,1);
+    const bx=(6.85-3.73*walk)*(1-smooth(-1,0,step))+(3.12-.291*step)*smooth(-1,0,step);
+    if(t<6.56){
+      hero(x+bx,y+clamp(.21*step,0,.86),z+5.04,-Math.PI/2,dt,walk>0);
+      climbAboard(step);
+    }
     playerModel.group.visible=t<6.56;
     if(dog){
       const v=clamp((t-.32)/3.22,0,1),u=6.36-4.96*v;
@@ -21605,17 +21980,29 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       dog.group.rotation.set(0,-Math.PI/2,0);dog.group.visible=t<3.41;
       if(t<3.41)updateRiggedAnim(dog,dt,1.75,false);
     }
-    if(t<4.32){
-      frameView(x+9.52-t*.47,y+.86+t*.22,z+.45,x+3.62-.31*t,y+1.34,z+4.9,46);
-    }else if(t<7.86){
-      const k=t-4.32;
-      frameView(x+6.46+.42*k,y+1.66+.13*k,z+7.74+.47*k,x+1.99,y+1.64,z+4.92,41);
+    shot.effects.step(t,rise,bx,dog);
+    if(t<3.41){
+      // A low tracking shot keeps the lead passenger and the hatch in the frame.
+      const u=smooth(0,4.12,t);
+      frameView(x+9.76-1.64*u,y+.72+.64*u,z+.34+.62*u,x+4.31-1.59*u,y+1.17,z+4.9,49,5.68+.44*u,.23,.008);
+    }else if(t<6.56){
+      const k=smooth(3.41,6.84,t);
+      frameView(x+7.94-2.46*k,y+1.16+1.07*k,z+7.95-.71*k,x+3.36-1.49*k,y+1.08+.89*k,z+5.12,42-6*k,0,.18,.011);
+    }else if(t<8.68){
+      const k=smooth(6.56,8.88,t);
+      frameView(x+5.98+1.36*k,y+.62-.34*k,z+1.34,x+1.45,y+1.59,z+4.64,42+8*k,0,.24,.008);
     }else if(t<13){
-      frameView(x+10.2,y+1.28+18*rise,z+8.2,heli.position.x,heli.position.y+2.1,heli.position.z,62);
+      // Stay in the surveyed clearing until we are above the canopy.
+      const clear=smooth(19,32,38*rise);
+      // Track the door side even when the pilot turns to leave towards -Z.
+      const lateral=7.3+8.2*clear,forward=1.1+4.7*clear,p=heli.position;
+      frameView(x+lateral*cos+forward*sin,y+1.04+23*rise+7*clear,p.z+forward*cos-lateral*sin,
+        x+1.6*sin,p.y+2.57,p.z+1.6*cos,76-21*clear,0,.36,.004);
     }else{
-      // Track alongside the fuselage before letting it pull ahead into the haze.
       const k=smooth(13,22,t),p=heli.position;
-      frameView(x+21+13*k,p.y+8+6*k,p.z-sign*(13+80*k*k),x,p.y+1.5,p.z+sign*4,38);
+      // Tilt towards the sky after dark to separate the silhouette from the forest.
+      frameView(x+sign*(21+13*k),p.y+9+11*k-night*(10+34*k),p.z-sign*(13+75*k*k),
+        x,p.y+1.5+night*(1.5+3*k),p.z+sign*3,39,0,.27,.0046);
     }
   }
   // A civilian silhouette seen from the trail, with sewn panels following
@@ -21671,6 +22058,19 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     fit(head,cap,[[-.003,0,0,.112,.133],[.012,0,0,.118,.134],[.04,0,0,.117,.134],
       [.084,0,0,.11,.12],[.123,0,0,.073,.083],[.137,0,0,.01,.01],[.14,0,0,.001,.001]],.019);
     fit(head,cap,[[.005,0,.118,.093,.103],[.014,0,.118,.101,.106],[.018,0,.118,.001,.001]]);
+    // Piping follows the curved hood, outer sleeve, cap panels and trouser seams.
+    const thread=cloth(0x654634);
+    function seam(parent,mat,r,points){
+      const line=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)));
+      mesh(new THREE.TubeGeometry(line,22,r,5,false),mat,parent);
+    }
+    for(const s of [-1,1]){
+      seam(coat,yoke,.004,[[s*.106,1.42,-.111],[s*.189,1.35,-.079],[s*.207,1.21,-.103],[s*.235,1.12,-.134]]);
+      seam(coat,thread,.003,[[0,1.399,-.19],[s*.119,1.43,-.147],[s*.149,1.49,-.062],[s*.108,1.52,.027]]);
+      seam(head,yoke,.002,[[0,.138,0],[s*.074,.116,-.059],[s*.091,.073,-.078],[s*.092,.01,-.086]]);
+      seam(man,jeans,.004,[[s*.208,.182,-.043],[s*.194,.34,-.026],[s*.192,.54,-.031],[s*.195,.79,-.055]]);
+    }
+    seam(coat,thread,.003,[[0,1.398,-.19],[0,1.438,-.202],[0,1.486,-.177],[0,1.518,-.137]]);
     for(const g of [head,coat,man])mergeStaticGroupByMaterial(g,new Set(g===coat?[head]:g===man?[coat]:[]));
     return {man,turn(t){
       const follow=smooth(4.9,10.3,t)-.42*smooth(11.2,15.7,t);
@@ -21692,12 +22092,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         map:p?.diff||null,normalMap:p?.normal||null}));
     }
     world.environment=scene.environment;world.environmentIntensity=.35;
-    world.background=new THREE.Color(0xffdfad);world.fog=new THREE.FogExp2(0xffdaa2,.026);
-    const key=new THREE.DirectionalLight(0xffd29a,3.7);
+    world.background=new THREE.Color(0xffdfad);world.fog=new THREE.FogExp2(0xf9cca1,.022);
+    const key=new THREE.DirectionalLight(0xffd4a0,4.1);
     key.position.set(5,6,-16);key.castShadow=true;key.shadow.mapSize.set(1024,1024);
     Object.assign(key.shadow.camera,{left:-13,right:13,top:13,bottom:-13,near:.1,far:42});
     key.shadow.camera.updateProjectionMatrix();key.shadow.bias=-.00022;key.shadow.normalBias=.014;
-    world.add(key,new THREE.HemisphereLight(0xe4efff,0xc48c64,1.69));
+    const rim=new THREE.DirectionalLight(0xffdb9b,1.34);
+    rim.position.set(7,1.62,-5);
+    world.add(key,rim,new THREE.HemisphereLight(0xc9e0ff,0xba8e65,1.53));
     // Amber horizon with a brighter disc between the trees.
     const sky=keep(new THREE.ShaderMaterial({side:THREE.BackSide,depthWrite:false,
       vertexShader:'varying vec3 ray;void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
@@ -21776,7 +22178,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const x=rand()*34-17,z=rand()*19-14;
       if(Math.abs(z-path(x))<.94+rand()*.24)continue;
       const L=shade(x,z),h=(.055+rand()**2*.174)*(.71+L*.56),lean=.12+Math.sin(x*.73+z*.52)*.3;
-      col.setHex(rand()<.23?0xe6c16a:0x9aab44).multiplyScalar(.41+L*.97);
+      col.setHex(rand()<.23?0xe6c16a:0x9aab44).multiplyScalar(.39+L*.82);
       for(let j=0;j<3;j++){
         const a=rand()*6.28,u=Math.sin(a),v=Math.cos(a),w=.006+rand()*.011;
         const X=x+u*.044,Z=z+v*.044,H=h*(.71+rand()*.68),d=bladePos.length/3;
@@ -21795,7 +22197,18 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const blades=new THREE.BufferGeometry();
     blades.setAttribute('position',new THREE.Float32BufferAttribute(bladePos,3));
     blades.setAttribute('color',new THREE.Float32BufferAttribute(tint,3));blades.setIndex(idx);
-    mesh(blades,keep(new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide})),world,false);
+    const breeze={value:0};
+    const grass=keep(new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide}));
+    grass.onBeforeCompile=shader=>{
+      shader.uniforms.uBreeze=breeze;
+      shader.vertexShader='uniform float uBreeze;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
+        #include <begin_vertex>
+        float gust=sin(position.x*1.7+position.z*.86-uBreeze*2.6);
+        transformed.x+=position.y*(.15*gust+.067*sin(position.z*5.+uBreeze*3.));
+        transformed.z+=position.y*.064*gust;
+      `);
+    };
+    mesh(blades,grass,world,false);
     const area=new THREE.Group();world.add(area);
     function plank(m,x,y,z,w,h,d){
       const o=mesh(boxGeoWorldUV(w,h,d,1),m,area);o.position.set(x,y,z);return o;
@@ -21820,7 +22233,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const pollenGeo=new THREE.BufferGeometry(),specks=[];
     for(let j=0;j<450;j++)specks.push(rand()*26-13,rand()*4,rand()*17-13);
     pollenGeo.setAttribute('position',new THREE.Float32BufferAttribute(specks,3));
-    const pollen=new THREE.Points(pollenGeo,keep(new THREE.PointsMaterial({map:SPR,color:0xffe5a0,size:.074,
+    const pollen=new THREE.Points(pollenGeo,keep(new THREE.PointsMaterial({map:SPR,color:0xffe5a0,size:.045,
       transparent:true,depthWrite:false,opacity:.72,blending:THREE.AdditiveBlending})));world.add(pollen);
     const hiker=parkHiker(world,cloth);
     const shadow=keep(new THREE.MeshBasicMaterial({map:SPR,color:0x120d09,transparent:true,depthWrite:false,opacity:.87}));
@@ -21835,17 +22248,23 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     function pelt(geo){
       if(pelts.has(geo))return pelts.get(geo);
       const g=geo.clone(),{position:p,normal:n}=g.attributes;
-      const groups=new Map(),normals=[],uv=[],v=new V();
+      const groups=new Map(),normals=[],uv=[],fur=[],v=new V();
       for(let i=0;i<p.count;i++){
         const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
         const id=[x,y,z].map(a=>Math.round(a*100000)).join(',');
         if(!groups.has(id))groups.set(id,new V());
         normals.push(groups.get(id).add(v.fromBufferAttribute(n,i)));
         uv.push((y+.55*x)*43,z*43);
+        // The stag is Z-up in bind space. Shade the spine, socks and muzzle.
+        const back=smooth(.023,.034,z),sock=1-smooth(.004,.016,z);
+        const muzzle=1-smooth(-.03,-.021,y);
+        const shade=1.09-.28*back-.49*sock-.22*muzzle;
+        fur.push(shade,shade*(.96+.1*back),shade*(.93+.15*back));
       }
       for(const m of groups.values())m.normalize();
       normals.forEach((m,i)=>n.setXYZ(i,m.x,m.y,m.z));
-      g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));pelts.set(geo,g);return g;
+      g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));
+      g.setAttribute('color',new THREE.Float32BufferAttribute(fur,3));pelts.set(geo,g);return g;
     }
     function actor(e,index){
       const g=new THREE.Group(),root=SkeletonUtils.clone(e.glb),stag=e.kind==='deer';
@@ -21860,7 +22279,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           o.geometry=pelt(o.geometry);
           const chest=o.material.name==='Material.003';
           o.material=cloth(chest?0xffefcf:[0xcfa884,0xfbdcaf,0xdaa171][index],'animal_deer');
-          o.material.color.multiplyScalar(chest?1.91:1.4);
+          o.material.vertexColors=true;
+          o.material.color.multiplyScalar(chest?1.96:1.5);
           if(chest)o.material.emissive.setHex(0x442f20);
         }else shared.add(o.geometry);
         if(o.skeleton)keep(o.skeleton);
@@ -21899,7 +22319,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const herd=stag?[0,1,2].map(i=>actor(stag,i)):[];
     const fang=dog?.glb?actor(dog,0):null;
     return {world,step(t,dt){
-      hiker.turn(t);
+      hiker.turn(t);breeze.value=t;
       pollen.position.set(t*.094,.095*Math.sin(t*1.2),Math.cos(t*.6)*.23);
       for(let i=0;i<herd.length;i++){
         const {g,stride}=herd[i],x=(t-7.5)*(4.08-i*.13)-i*2.42;
@@ -21912,16 +22332,20 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         fang.g.rotation.y=1.43+.69*smooth(1.36,3.9,t)+2.08*smooth(3.82,5.36,t)+.95*smooth(5.98,6.63,t)-1.43*smooth(12.59,15.2,t);
         fang.stride(dt,.94*(1-smooth(3.31,4.3,t)+smooth(6,6.92,t)-smooth(10.12,10.96,t)));
       }
-      if(t<5.1)frameView(-.53+.16*t,1.38,5.96-.112*t,fang?.11:-.35,1.08,-.95,39);
-      else if(t<10.7){
-        const x=(t-7.96)*3.93;
-        frameView(x*.58-.67,.85,-.48,x,1.05,-8.54,35);
+      if(t<5.1){
+        const k=smooth(-.38,5.92,t),rack=smooth(.75,3.43,t);
+        frameView(-1.28+1.12*k,1.49-.33*k,6.69-1.1*k,fang?-.41+.62*k:-.51,1.02,-.87,39,
+          5.6-.91*k+(fang?1.42:3.8)*rack,.134,.012);
+      }else if(t<10.7){
+        const x=(t-7.96)*3.93,k=smooth(5.1,10.7,t);
+        frameView(x*.58-.67,.74+.32*k,-.48,x+.76-.69*k,1,-8.54,33+3*k,0,.208,.019);
       }else if(t<14.5){
-        const u=t-10.7;
-        frameView(-1.84+u*.1,1.46-u*.074,3.86,-.92,fang?1.01:1.25,.63,39);
+        const u=smooth(10.7,14.5,t);
+        if(fang)frameView(-1.99+u*.61,1.36-.48*u,4.21-.39*u,-.91,.932,.36,37,3.62-.28*u,.168,.017);
+        else frameView(-2.37+.58*u,1.53+.08*u,3.42-.42*u,-1.13,1.37,-.28,32,2.53-.55*u,.16,.014);
       }else{
         const u=t-14.5;
-        frameView(-3.08-u*.14,1.45+u*.38,5.85+u*.86,.12,1.1,-3.21,43);
+        frameView(-3.08-u*.14,1.45+u*.38,5.85+u*.86,.12,1.07,-3.21,43,5.62+u*.93,.222,.007);
       }
       $('filmLine').textContent=t>6&&t<10.68?'Once, I followed their tracks to survive.':t>14.8&&t<17.44?'Now I just watch them run.':'';
     },release(){
