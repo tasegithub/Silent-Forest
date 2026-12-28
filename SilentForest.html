@@ -12886,6 +12886,116 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   })();
 
   /* ---- Avatare 3D Rigged AAA (GLB cu animații scheletale pentru lupi, urși, mistreți, cerbi și sălbatici) ---- */
+  /* Fox, Walk & Run (tomkranis, glTF conversion by Asobo Studio and scurest,
+     CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+     https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox).
+     Resampled heights at 24 phases: front L/R, rear L/R, hip, neck, head, tail.
+     Retimed contacts and solved joint angles for the wolf's longer limbs. */
+  const canineStride={walk:1.04,run:2.68};
+  function buildCanineGaits(gltf){
+    const rig=SkeletonUtils.clone(gltf.scene);
+    const bone=name=>rig.getObjectByName(name);
+    const point=o=>o.getWorldPosition(new THREE.Vector3());
+    const world=o=>o.getWorldQuaternion(new THREE.Quaternion());
+    const axis=new THREE.Vector3(1,0,0);
+    const root=bone("root"), origin=point(root);
+    const rest=new Map();
+    rig.traverse(o=>{if(o.isBone)rest.set(o,o.quaternion.clone());});
+    const setWorld=(o,q)=>o.quaternion.copy(world(o.parent).invert().multiply(q));
+    const pitch=(o,r)=>setWorld(o,world(o).premultiply(new THREE.Quaternion().setFromAxisAngle(axis,r)));
+    const legs=["L","R","L","R"].map((side,i)=>{
+      const front=i<2, prefix=front?"front":"rear";
+      const upper=bone(front?"frontUpr"+side:"rearLeg"+side+"_01");
+      const lower=bone(prefix+"Lwr"+side), joint=bone(prefix+"Horselink"+side), foot=bone(prefix+"Foot"+side);
+      const length=(a,b)=>point(a).distanceTo(point(b));
+      return {front,upper,lower,joint,foot,flat:world(foot),a:length(upper,lower),b:length(lower,joint),c:length(joint,foot)};
+    });
+    const animated=[root,bone("neck1"),bone("head"),bone("tail2"),bone("tail3")];
+    for(const {upper,lower,joint,foot} of legs)animated.push(upper,lower,joint,foot);
+    function aim(parent,child,target){
+      const p=point(parent);
+      const delta=new THREE.Quaternion().setFromUnitVectors(point(child).sub(p).normalize(),target.clone().sub(p).normalize());
+      setWorld(parent,world(parent).premultiply(delta));
+    }
+    function step({front,upper,lower,joint,foot,flat,a,b,c},reach,lift){
+      const start=point(upper), target=start.clone();
+      target.y=(front?.037:.068)+lift;
+      target.z=origin.z+.30+(front?.80:-.02)+reach;
+      // Wrist and hock extend with the stride. Solve elbow/knee in the sagittal plane.
+      const angle=(front?.62:.25)+reach*1.35-lift*1.8;
+      const ankle=target.clone();
+      ankle.y+=c*Math.cos(angle); ankle.z-=c*Math.sin(angle);
+      const dir=ankle.clone().sub(start);
+      const d=Math.min(a+b-.0001,dir.length()), along=(a*a-b*b+d*d)/(2*d);
+      dir.normalize();
+      const bend=new THREE.Vector3(0,-dir.z,dir.y).multiplyScalar((front?1:-1)*Math.sqrt(Math.max(0,a*a-along*along)));
+      const knee=start.clone().addScaledVector(dir,along).add(bend);
+      aim(upper,lower,knee);
+      aim(lower,joint,ankle);
+      aim(joint,foot,target);
+      setWorld(foot,flat.clone());
+      pitch(foot,lift*1.8);
+    }
+    function bake(name,samples,contacts){
+      const run=name==="run", duration=run?.48:.82, stance=run?.23:.56;
+      const times=[], tracks=new Map();
+      function record(key,value){
+        if(!tracks.has(key))tracks.set(key,[]);
+        tracks.get(key).push(...value.toArray());
+      }
+      for(let i=0;i<=48;i++){
+        for(const [o,q] of rest)o.quaternion.copy(q);
+        const phase=(i%48)/48;
+        const height=k=>{
+          const j=Math.floor(phase*24);
+          const at=n=>samples[k][(j+n+24)%24];
+          return i%2?(at(0)+at(1))/2:(at(-1)+2*at(0)+at(1))/4;
+        };
+        const hip=(height(4)-(run?40:41))*.009, shoulder=(height(5)-(run?47:50))*.009;
+        const tilt=(hip-shoulder)/.78;
+        root.position.copy(root.parent.worldToLocal(origin.clone().add(new THREE.Vector3(.012*Math.sin(phase*2*Math.PI),hip-.023,.30))));
+        pitch(root,tilt);
+        pitch(bone("neck1"),-.15-tilt*.6+(height(5)-height(6))*.012);
+        pitch(bone("head"),.12-tilt*.35);
+        pitch(bone("tail2"),.35+(height(7)-40)*.013-tilt);
+        bone("tail3").rotateZ(.12*Math.sin(phase*2*Math.PI));
+        legs.forEach((leg,k)=>{
+          const t=(phase-contacts[k]/24+1)%1;
+          // Constant ground speed through stance, continuous velocity at lift-off and landing.
+          const swing=Math.max(0,(t-stance)/(1-stance));
+          const reach=canineStride[name]*(stance/2-t+swing*swing*(3-2*swing));
+          const lift=Math.sin(Math.PI*swing)*(.044+Math.max(0,height(k)-(leg.front?6:1))*(run?.0055:.008));
+          step(leg,reach,lift);
+        });
+        times.push(duration*i/48);
+        record("root.position",root.position);
+        for(const o of animated)record(o.name+".quaternion",o.quaternion);
+      }
+      return new THREE.AnimationClip(name,duration,Array.from(tracks,([key,values])=>
+        key==="root.position"?new THREE.VectorKeyframeTrack(key,times,values):new THREE.QuaternionKeyframeTrack(key,times,values)));
+    }
+    const walk=bake("walk",[
+      [10,9,8,7,6,6,6,6,6,6,6,7,8,9,10,11,11,13,15,16,17,15,13,11],
+      [9,8,7,7,8,12,17,20,19,19,18,15,12,9,9,8,7,7,7,6,6,6,6,8],
+      [1,2,3,4,5,6,8,10,11,12,12,10,10,9,8,6,5,3,3,2,1,1,0,1],
+      [2,1,1,1,1,0,1,1,1,0,0,0,1,3,3,4,5,7,9,11,10,6,4,3],
+      [40,40,40,40,41,41,41,42,42,42,41,41,41,41,42,42,42,42,42,42,41,41,40,40],
+      [51,51,50,50,50,50,50,50,51,52,52,51,51,50,50,49,49,48,48,48,48,48,49,50],
+      [58,58,58,57,56,56,56,56,57,57,57,57,56,55,55,54,54,53,53,53,53,54,56,57],
+      [45,44,42,41,40,38,37,35,34,32,31,30,32,34,37,40,43,46,48,49,49,49,48,47]
+    ],[0,12,19,7]);
+    const run=bake("run",[
+      [17,18,19,20,23,28,32,32,29,23,18,13,8,6,6,6,6,6,7,8,11,13,15,16],
+      [19,23,27,30,30,29,27,23,15,9,5,4,5,9,9,9,10,11,12,11,11,12,14,17],
+      [0,-2,-2,1,4,8,14,19,25,30,32,32,32,31,27,21,17,16,19,17,14,11,6,2],
+      [8,4,2,0,-2,-1,1,4,9,15,22,29,34,37,34,26,20,17,17,19,21,20,15,11],
+      [34,34,34,34,35,35,36,38,39,41,41,40,39,38,39,41,42,43,45,44,42,40,37,35],
+      [53,53,53,52,51,50,50,49,48,47,45,44,42,41,42,44,45,46,47,47,46,47,49,51],
+      [55,56,56,56,55,55,54,53,52,51,49,46,43,41,43,44,45,46,47,48,49,50,52,54],
+      [32,31,31,33,38,43,49,54,59,64,65,67,69,70,71,68,65,62,60,52,43,36,33,31]
+    ],[13,9,22,2]);
+    gltf.animations=gltf.animations.filter(c=>!/^walk$|^run$/i.test(c.name)).concat(walk,run);
+  }
   function attachRiggedGLB(ent, gltf, exactScale, yawOff=0, tintHex=null, collarH=0.92){
     if(!ent||!ent.group||!gltf||!gltf.scene||ent.glb) return;
     const cloneFn=(SkeletonUtils&&SkeletonUtils.clone)?SkeletonUtils.clone:(o=>o.clone(true));
@@ -12941,7 +13051,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const mixer=new THREE.AnimationMixer(root);
       const prepClip=(cl, keepRootMove)=>{
         if(!cl) return null;
-        if(keepRootMove) return cl;
+        if(keepRootMove||ent.kind==="wolf"&&/^(walk|run)$/.test(cl.name)) return cl;
         const c2=cl.clone();
         /* Elimină deplasarea orizontală X/Z din root-motion ca modelul să nu vibreze/alunece față de coliziune */
         c2.tracks.forEach(tr=>{
@@ -13047,6 +13157,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(next){
       if(isDead||want==="attack"){
         next.timeScale=1.0;
+      } else if(ent.kind==="wolf"&&canineStride[want]){
+        next.timeScale=spd*next.getClip().duration/(canineStride[want]*ent.glbBaseScale*ent.group.scale.x);
       } else if(want==="walk"){
         next.timeScale=(spd<0.18&&!acts.idle)?0:clamp(spd/2.5, 0.75, 1.9);
       } else if(want==="run"){
@@ -13181,6 +13293,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }, undefined, ()=>{});
       /* Lup: 0.92m * 1.02 (base) * 1.02 = 0.96m */
       loader.load(URLS.wolf, gltf=>{
+        buildCanineGaits(gltf);
         animals.filter(a=>a.kind==="wolf").forEach(a=>attachRiggedGLB(a, gltf, 1.02, 0, null, 0.94));
       }, undefined, ()=>{});
       /* Urs brun: 1.08m * 1.56 (base) * 0.94 = 1.58m */
@@ -19897,7 +20010,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const wantSh=!S.inBunker&&d<52;
         if(a._shOn!==wantSh){ a._shOn=wantSh; a.glb.traverse(o=>{ if(o.isMesh) o.castShadow=wantSh; }); }
         g.position.y=groundY;
-        updateRiggedAnim(a, dt, a.animSpd, false);
+        updateRiggedAnim(a, dt, a.kind==="wolf"?Math.min(actualSpd,9):a.animSpd, false);
         applyLayeredEntityPose(a, dt, false);
         if(a.collar&&a.collar.visible){
           if(a.neckBone){
@@ -22493,19 +22606,21 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         collar.traverse(o=>{if(o.geometry)shared.add(o.geometry);});
       }
       const mixer=new THREE.AnimationMixer(root),acts=e.glbActs||{};
-      const moving=acts.run||acts.walk,rest=acts.idle;
+      const moving=stag?(acts.run||acts.walk):acts.walk,rest=acts.idle;
       const run=moving&&mixer.clipAction(moving.getClip()).play();
       const idle=rest&&mixer.clipAction(rest.getClip()).play();
       if(run)run.time=[0,.174,.408][index];
       contact(g,1.43,2.54);
       return {g,stride(dt,speed){
-        if(run){run.weight=clamp(speed*2,0,1);run.timeScale=speed;}
+        if(run){
+          run.weight=clamp(speed*2,0,1);
+          run.timeScale=stag?speed:speed*run.getClip().duration/(canineStride.walk*e.glbBaseScale*e.base);
+        }
         if(idle)idle.weight=run?1-run.weight:1;
         mixer.update(dt);
         if(!stag){
-          // The idle and walk clips have different offsets along the spine.
           const restWeight=idle?.weight||0;
-          root.position.set(0,-.093*restWeight,-.27-.22*restWeight);
+          root.position.set(0,-.093*restWeight,-.49);
           root.rotation.x=-.116*restWeight;
           if(collar&&neck){
             neck.getWorldPosition(collar.position);g.worldToLocal(collar.position);
@@ -22529,9 +22644,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       if(fang){
         const out=smooth(-.48,4.38,t),back=smooth(6,10.95,t);
+        const {x:prevX,z:prevZ}=fang.g.position;
         fang.g.position.set(-.63+3.07*out-2.65*back,0,.17-.84*out+1.24*back);
         fang.g.rotation.y=1.43+.69*smooth(1.36,3.9,t)+2.08*smooth(3.82,5.36,t)+.95*smooth(5.98,6.63,t)-1.43*smooth(12.59,15.2,t);
-        fang.stride(dt,.94*(1-smooth(3.31,4.3,t)+smooth(6,6.92,t)-smooth(10.12,10.96,t)));
+        fang.stride(dt,Math.min(1,Math.hypot(fang.g.position.x-prevX,fang.g.position.z-prevZ)/Math.max(.001,dt)));
       }
       // Follow the crossing, then carry the same pan around to the trail.
       const pan=smooth(4.1,18.7,t),drift=smooth(1,22,t),settle=smooth(16,23,t);
