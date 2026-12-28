@@ -21317,7 +21317,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
 
   // Story transitions are checkpointed at cuts. The world stays frozen while a shot is running.
-  const sequence={call:8.6,lift:22,year:3.6,park:18,end:4.5,credits:14};
+  const sequence={call:8.6,lift:22,year:3.6,park:23,end:4.5,credits:14};
   let shot=null,meadow=null;
   const film=document.createElement('section');
   film.id='film';
@@ -21825,29 +21825,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const o=mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:tex,toneMapped:false}),g,false);
       o.position.set(x,y,z);o.rotation.y=Math.PI/2;
     };
-    // The fuselage is a single closed mesh. A recessed, shaded bulkhead
-    // behind a physical door frame gives the opening a lit cabin interior.
-    const interior=panelTexture(384,512,c=>{
-      const shade=c.createLinearGradient(0,0,0,512);
-      shade.addColorStop(0,'#885c32');shade.addColorStop(.3,'#282221');shade.addColorStop(.9,'#0c1215');shade.addColorStop(1,'#58432d');
-      c.fillStyle=shade;c.fillRect(0,0,384,512);
-      for(let i=0;i<5;i++){
-        const a=12+i*14,b=10+i*19;
-        c.strokeStyle=['#15181b','#594535','#221e1b','#312923','#171819'][i];
-        c.lineWidth=9;c.beginPath();c.roundRect(a,b,384-a*2,512-b*2,28);c.stroke();
-      }
-      for(const x of [58,254]){
-        c.fillStyle='#151619';c.fillRect(x,184,74,202);c.fillRect(x-6,366,86,27);
-        for(let j=0;j<6;j++){c.fillStyle='#373536';c.fillRect(x+5,196+25*j,64,19);}
-        for(const u of [9,57]){c.fillStyle='#644632';c.fillRect(x+u,188,9,174);}
-        c.fillStyle='#a28d62';c.fillRect(x+30,308,18,14);
-      }
-      c.fillStyle='#ffe3a0';c.fillRect(123,45,138,8);
-      for(let i=0;i<7;i++){c.fillStyle='#615143';c.fillRect(48,420+i*9,288,2);}
-    });
-    box(hatch,rubber,1.124,1.25,3.36,.094,1.43,1.16);
-    hatchSkin(hatch,1.174,1.25,3.36,1.11,1.35,interior);
-    cabinLamp.position.set(1.53,1.78,3.36);
+    // Leave the threshold clear. The floor and jambs extend through the curved shell.
+    box(hatch,trim,.33,.535,3.36,1.66,.05,1.18);
+    for(const side of [-1,1]){
+      box(hatch,rubber,.91,1.25,3.36+side*.588,.51,1.42,.044);
+      box(hatch,trim,.89,1.94,3.36+side*.48,.57,.034,.12);
+    }
+    box(hatch,rubber,.9,1.966,3.36,.56,.04,1.16);
+    cabinLamp.position.set(.54,1.77,3.36);
     const lamp=new THREE.MeshBasicMaterial({color:0xffe4ae,toneMapped:false});
     box(hatch,lamp,1.215,1.90,3.36,.034,.029,.72);
     for(const y of [.55,1.975])box(hatch,trim,1.145,y,2.77,.106,.047,2.51);
@@ -21906,9 +21891,23 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       blade.visible=false;blade.parent.add(sweep);
       restore.push(()=>{blade.visible=visible;sweep.removeFromParent();sweep.dispose();mat.dispose();});
     }
+    // Clip only the boarding side, including the glazing and shadow pass.
+    // The aircraft stays on the pad until the sliding door has shut.
+    const {x,y,z}=HELI,scale=heli.scale.x;
+    const opening=[
+      new THREE.Plane(new THREE.Vector3(-1,0,0),x-.35*scale),
+      new THREE.Plane(new THREE.Vector3(0,-1,0),y+.55*scale),
+      new THREE.Plane(new THREE.Vector3(0,1,0),-y-1.97*scale),
+      new THREE.Plane(new THREE.Vector3(0,0,-1),z+2.78*scale),
+      new THREE.Plane(new THREE.Vector3(0,0,1),-z-3.94*scale)
+    ];
+    const clipping=renderer.localClippingEnabled;
+    renderer.localClippingEnabled=true;
+    restore.push(()=>{renderer.localClippingEnabled=clipping;});
     heli.traverse(o=>{
       if(!o.isMesh||!o.name.startsWith('AW101_AW101-'))return;
       const original=o.material,paint=original.clone();o.material=paint;
+      paint.clippingPlanes=opening;paint.clipIntersection=true;paint.clipShadows=true;
       const glass=o.name.includes('windows');
       paint.roughness=glass?.13:.47;paint.metalness=glass?.63:.23;
       if(glass){paint.map=null;paint.color.setHex(0x172f3d);}
@@ -21935,6 +21934,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       size:2.47,transparent:true,depthWrite:false}));
     dust.frustumCulled=false;apron.add(dust);
     return {step(t,rise,bx,dog){
+      if(t>=7.79&&opening.length){
+        opening.length=0;renderer.localClippingEnabled=clipping;
+      }
       beacon.material.opacity=heliBeaconLed.material.color.r*.74;
       apron.visible=t<11;
       if(!apron.visible)return;
@@ -21969,8 +21971,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       delta.premultiply(inv.copy(q).invert()).multiply(q).multiply(bone.quaternion);
       bone.quaternion.slerp(delta,weight);
     }
-    return (step)=>{
-      const weight=smooth(-.84,-.19,step);
+    return (step,blend)=>{
+      const weight=blend*smooth(-.84,-.19,step);
       if(!weight)return;
       for(const side of ['l','r']){
         const b=playerModel.bones,thigh=b[side+'UpLeg'],shin=b[side+'Leg'],foot=b[side+'Foot'];
@@ -22017,16 +22019,19 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const step=(t-4.77)/.426;
     const walk=clamp((t-1.28)/3.49,0,1);
     const bx=(6.85-3.73*walk)*(1-smooth(-1,0,step))+(3.12-.291*step)*smooth(-1,0,step);
-    if(t<6.56){
-      hero(x+bx,y+clamp(.21*step,0,.86),z+5.04,-Math.PI/2,dt,walk>0);
-      climbAboard(step);
+    const inside=Math.max(0,t-6.45);
+    if(t<7.79){
+      hero(x+bx-.56*inside,y+clamp(.21*step,0,.86),z+5.04,-Math.PI/2,dt,walk>0);
+      climbAboard(step,1-smooth(3.8,4.7,step));
     }
-    playerModel.group.visible=t<6.56;
+    playerModel.group.visible=t<7.79;
     if(dog){
-      const v=clamp((t-.32)/3.22,0,1),u=6.36-4.96*v;
-      dog.group.position.set(x+u,y+.87*smooth(3.12,1.78,u)+.31*Math.sin(Math.PI*smooth(3.56,1.68,u)),z+4.89);
-      dog.group.rotation.set(0,-Math.PI/2,0);dog.group.visible=t<3.41;
-      if(t<3.41)updateRiggedAnim(dog,dt,1.75,false);
+      const turn=smooth(3.38,4.28,t);
+      const u=6.36-1.54*clamp(t-.32,0,3.55);
+      const aisle=1.54*clamp(t-3.73,0,2.37)*turn;
+      dog.group.position.set(x+u,y+.87*smooth(3.12,1.78,u)+.31*Math.sin(Math.PI*smooth(3.56,1.68,u)),z+4.89-aisle);
+      dog.group.rotation.set(0,-Math.PI/2-1.46*turn,0);dog.group.visible=t<6.1;
+      if(t<6.1)updateRiggedAnim(dog,dt,1.75,false);
     }
     shot.effects.step(t,rise,bx,dog);
     if(t<3.41){
@@ -22087,7 +22092,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       [1.451,0,0,.161,.12],[1.483,0,.02,.076,.089]],.013);
     fit(coat,canvas,[[1.396,0,-.056,.141,.132],[1.44,0,-.049,.165,.152],[1.483,0,-.033,.153,.147],
       [1.51,0,-.019,.14,.146],[1.526,0,0,.11,.121],[1.474,0,.012,.084,.088]],.061);
-    const legs=[],arms=[];
+    const legs=[],arms=[],knees=[];
     function pivot(parent,name,y){
       const joint=new THREE.Group(),part=new THREE.Group();
       joint.name=name;joint.position.y=y;part.position.y=-y;
@@ -22097,10 +22102,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const hip=pivot(man,'hip'+s,.81),leg=hip.children[0];
       const shoulder=pivot(coat,'arm'+s,1.38);
       legs.push(hip);arms.push(shoulder);
-      fit(leg,boots,[[0,.14,.062,.076,.154],[.024,.14,.062,.08,.155],[.075,.14,.06,.076,.145],
+      const knee=pivot(leg,'knee'+s,.45),shin=knee.children[0];
+      knees.push(knee);
+      fit(shin,boots,[[0,.14,.062,.076,.154],[.024,.14,.062,.08,.155],[.075,.14,.06,.076,.145],
         [.118,.14,.007,.069,.102],[.18,.14,0,.064,.078]],0,s);
-      fit(leg,jeans,[[.098,.14,0,.08,.094],[.14,.14,0,.083,.09],[.17,.14,0,.071,.083],[.2,.14,0,.081,.079],
-        [.3,.13,0,.071,.08],[.45,.124,.017,.069,.08],[.49,.123,.021,.081,.084],[.521,.12,.014,.078,.094],
+      fit(shin,jeans,[[.098,.14,0,.08,.094],[.14,.14,0,.083,.09],[.17,.14,0,.071,.083],[.2,.14,0,.081,.079],
+        [.3,.13,0,.071,.08],[.45,.124,.017,.069,.08],[.47,.124,.017,.066,.074]],.038,s);
+      fit(leg,jeans,[[.42,.124,.017,.067,.078],[.45,.124,.017,.069,.08],[.49,.123,.021,.081,.084],[.521,.12,.014,.078,.094],
         [.56,.12,.014,.082,.091],[.77,.105,.003,.101,.125],[.83,.094,0,.1,.118]],.038,s);
       fit(shoulder.children[0],canvas,[[.933,.16,.077,.052,.06],[.955,.19,.085,.063,.068],[.986,.219,.063,.072,.072],
         [1.04,.25,.012,.074,.087],[1.087,.26,-.033,.075,.085],[1.119,.267,-.056,.081,.088],
@@ -22125,16 +22133,29 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       seam(arms[s<0?0:1].children[0],yoke,.004,[[s*.106,1.42,-.111],[s*.189,1.35,-.079],[s*.207,1.21,-.103],[s*.235,1.12,-.134]]);
       seam(coat,thread,.003,[[0,1.399,-.19],[s*.119,1.43,-.147],[s*.149,1.49,-.062],[s*.108,1.52,.027]]);
       seam(head,yoke,.002,[[0,.138,0],[s*.074,.116,-.059],[s*.091,.073,-.078],[s*.092,.01,-.086]]);
-      seam(legs[s<0?0:1].children[0],jeans,.004,[[s*.208,.182,-.043],[s*.194,.34,-.026],[s*.192,.54,-.031],[s*.195,.79,-.055]]);
+      const leg=legs[s<0?0:1].children[0];
+      seam(leg.getObjectByName('knee'+s).children[0],jeans,.004,[[s*.208,.182,-.043],[s*.194,.34,-.026],[s*.192,.45,-.031]]);
+      seam(leg,jeans,.004,[[s*.192,.45,-.031],[s*.192,.54,-.031],[s*.195,.79,-.055]]);
     }
     seam(coat,thread,.003,[[0,1.398,-.19],[0,1.438,-.202],[0,1.486,-.177],[0,1.518,-.137]]);
-    // Profile details become visible as the camera follows the herd.
-    fit(head,skin,[[-.064,0,.103,.018,.016],[-.05,0,.113,.017,.019],[-.008,0,.099,.01,.008]]);
-    for(const side of [-1,1]){
-      const eye=mesh(new THREE.SphereGeometry(.009,8,6),hair,head);
-      eye.position.set(.043*side,-.014,.108);
+    // Follow the cheek curvature so both eyes remain visible under the brim.
+    const ivory=cloth(0xffebd6),iris=cloth(0x30201a),lip=cloth(0x763c32);
+    fit(head,skin,[[-.063,0,.133,.016,.013],[-.05,0,.135,.018,.024],[-.016,0,.122,.009,.011]]);
+    for(const s of [-1,1]){
+      const eye=mesh(new THREE.SphereGeometry(1,16,10),ivory,head);
+      eye.scale.set(.021,.009,.009);eye.position.set(.04*s,-.032,.124);eye.rotation.y=s*.49;
+      const pupil=mesh(new THREE.SphereGeometry(.0085,12,8),iris,head);
+      pupil.position.set(.041*s,-.032,.131);pupil.scale.z=.64;
+      seam(head,hair,.004,[[s*.019,-.017,.132],[s*.043,-.013,.122],[s*.064,-.019,.106]]);
     }
-    for(const leg of legs)mergeStaticGroupByMaterial(leg);
+    seam(head,lip,.005,[[-.032,-.074,.132],[0,-.079,.139],[.032,-.074,.132]]);
+    seam(head,iris,.002,[[-.032,-.073,.136],[0,-.077,.144],[.032,-.073,.136]]);
+    head.name='head';
+    for(const [i,leg] of legs.entries()){
+      const knee=knees[i];
+      mergeStaticGroupByMaterial(knee);
+      mergeStaticGroupByMaterial(leg,new Set([knee]));
+    }
     mergeStaticGroupByMaterial(head);
     mergeStaticGroupByMaterial(coat,new Set([head,...arms]));
     mergeStaticGroupByMaterial(man,new Set([coat,...legs]));
@@ -22355,14 +22376,24 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       });
       const shoulders=[-1,1].map(s=>person.getObjectByName('arm'+s));
       const hips=[-1,1].map(s=>person.getObjectByName('hip'+s));
+      const knees=[-1,1].map(s=>person.getObjectByName('knee'+s));
+      const torso=person.children[0],head=person.getObjectByName('head');
+      const stride=[1.09,1.17,1.22,1.06][i]*size;
       return t=>{
-        const x=start+(t-14)*speed,phase=t*Math.abs(speed)*5.3/size+i*1.87;
-        const swing=Math.sin(phase);
-        person.position.set(x,-.028*size*swing*swing,lane(x)+offset);
+        const distance=(t-17)*speed+.055*Math.sin(t*1.4+i);
+        const x=start+distance,phase=distance*Math.sign(speed)*2*Math.PI/stride+i*1.87;
+        const swing=Math.sin(phase),sway=.032*Math.cos(phase);
+        person.position.set(x,.018*size*Math.cos(2*phase),lane(x)+offset+sway);
         person.rotation.y=Math.atan2(speed,speed*.1885*Math.cos(x*.29));
-        hips[0].rotation.x=.26*swing;hips[1].rotation.x=-hips[0].rotation.x;
-        shoulders[0].rotation.x=-.21*swing;shoulders[1].rotation.x=-shoulders[0].rotation.x;
-        person.children[0].rotation.y=.1*swing;
+        for(let j=0;j<2;j++){
+          const a=phase+j*Math.PI,flex=Math.max(0,Math.cos(a-.34));
+          const bend=.09+.7*flex*flex;
+          knees[j].rotation.x=bend;
+          hips[j].rotation.x=-.34*Math.sin(a)-.55*bend;
+          shoulders[j].rotation.x=.24*Math.sin(a-.21)-.045;
+        }
+        torso.rotation.set(.045+.012*Math.sin(2*phase),-.105*swing,.016*Math.cos(phase));
+        head.rotation.set(.04+.023*Math.sin(phase*2-.4),.08*swing+.23*Math.sin(.91*t+i),0);
       };
     });
     // Smooth coincident vertices without welding their skin weights. The
@@ -22457,13 +22488,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         fang.stride(dt,.94*(1-smooth(3.31,4.3,t)+smooth(6,6.92,t)-smooth(10.12,10.96,t)));
       }
       // Follow the crossing, then carry the same pan around to the trail.
-      const pan=smooth(4.1,13.7,t),drift=smooth(1,17,t),settle=smooth(12,18,t);
+      const pan=smooth(4.1,18.7,t),drift=smooth(1,22,t),settle=smooth(16,23,t);
       const x=-1.88+3.13*drift,z=-2.57-.77*pan-.6*settle;
-      const yaw=Math.atan2((t-2.35)*3.95-1.95-x,6.23)*(1-pan)+3.49*pan;
+      const yaw=-1.08+2.32*smooth(-.65,6.85,t)+2.25*pan;
       const y=1.04+.35*drift+.68*settle;
       frameView(x,y,z,x+6*Math.sin(yaw),1.06+.11*pan,z-6*Math.cos(yaw),
         41+6*pan,6.34-.99*pan+.84*settle,.29,.006);
-      $('filmLine').textContent=t>1.35&&t<5.83?'Once, I followed their tracks to survive.':t>13.1&&t<17.44?'Now I just watch them run.':'';
+      $('filmLine').textContent=t>1.35&&t<5.83?'Once, I followed their tracks to survive.':t>17.6&&t<22.44?'Now I just watch them run.':'';
     },release(){
       world.traverse(o=>{
         if(o.geometry&&!shared.has(o.geometry))owned.add(o.geometry);
