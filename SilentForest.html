@@ -9789,8 +9789,29 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   const M_RED_ACC=new THREE.MeshStandardMaterial({color:0xd82828,roughness:.5});
   const M_WSKIN=new THREE.MeshStandardMaterial({color:0x6b3f22,roughness:.76,metalness:.04});
   const M_CORK=new THREE.MeshStandardMaterial({color:0x9e754c,roughness:.88});
+  function heldWeapon(){
+    return S.equip==="item"&&S.inv[S.heldItem]>0&&["metalSword","doubleAxe"].includes(S.heldItem)?S.heldItem:null;
+  }
   function makeHeldItem3D(kind){
     const g=new THREE.Group();
+    if(kind==="metalSword"||kind==="doubleAxe"){
+      const sword=kind==="metalSword";
+      if(!sword&&citadelBossRef?.glb){
+        const axe=citadelBossRef.glb.getObjectByName("2H_Axe")?.clone();
+        if(axe){axe.visible=true;axe.scale.multiplyScalar(.73);g.add(axe);return g;}
+      }
+      mesh(new THREE.CylinderGeometry(.033,.036,sword?.34:1.1,10),M.glove,g).position.y=sword?0:.29;
+      mesh(new THREE.SphereGeometry(.052,8,6),M.steel,g).position.y=sword?-.17:-.26;
+      if(sword){
+        mesh(new THREE.BoxGeometry(.34,.048,.075),matForgeAnvil,g).position.y=.16;
+        mesh(new THREE.CylinderGeometry(.037,.071,.84,4),M.steel,g).position.y=.60;
+        mesh(new THREE.ConeGeometry(.037,.16,4),M.steel,g).position.y=1.10;
+      }else for(const side of [-1,1]){
+        const blade=mesh(new THREE.CylinderGeometry(.26,.1,.34,8),M.steel,g);
+        blade.scale.z=.17;blade.rotation.z=-side*Math.PI/2;blade.position.set(side*.17,.72,0);
+      }
+      return g;
+    }
     if(kind==="waterskin"){
       const body=mesh(new THREE.SphereGeometry(.11,12,10),M_WSKIN,g,false);
       body.scale.set(.92,1.18,.52); body.position.set(0,.10,0);
@@ -12254,9 +12275,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   let playerVx=0, playerVz=0;
   const enemyArrows=[];
   function alertSavageSquad(src, tx, tz, rad=28, forceAll=false){
+    if(src.inCitadel||src.origCitadel)return;
     const sz=src.guardZone||"forest";
     for(const o of savages){
-      if(!o.alive||o===src) continue;
+      if(!o.alive||o===src||o.search) continue;
       const oz=o.guardZone||"forest";
       if(!forceAll){
         /* Nu scoate toată Citadela afară: fiecare zonă/val răspunde în funcție de unde e jucătorul */
@@ -12380,14 +12402,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const quiv=mesh(new THREE.CylinderGeometry(.065,.05,.46,8),M.glove,g); quiv.position.set(.12,1.15,-.22); quiv.rotation.z=-.3;
     } else {
       const club=new THREE.Group(); club.position.set(0,-.62,.08); club.rotation.x=1.22; arms[1].add(club);
-      mesh(new THREE.CylinderGeometry(.028,.044,isBoss?1.05:isBrute?.90:.76,10),M.wood,club).position.y=.32;
-      mesh(new THREE.CylinderGeometry(.046,.046,.14,10),M.glove,club).position.y=.54;
-      if(isBoss){
-        const blade=mesh(new THREE.BoxGeometry(.05,.38,.30),M.steel,club); blade.position.set(0,.78,.12);
-        const blade2=mesh(new THREE.BoxGeometry(.05,.32,.24),M.bone,club); blade2.position.set(0,.78,-.10);
-      } else if(isBunkerBoss){
-        const maul=mesh(new THREE.BoxGeometry(.24,.22,.40),matForgeAnvil,club); maul.position.set(0,.76,0);
+      if(isBoss||isBunkerBoss){
+        club.add(makeHeldItem3D(isBoss?"doubleAxe":"metalSword"));
+        if(isBoss){
+          const shield=mesh(new THREE.CylinderGeometry(.43,.43,.08,20),M.steel,arms[0]);
+          shield.rotation.x=Math.PI/2;shield.position.set(0,-.49,.22);
+        }
       } else {
+        mesh(new THREE.CylinderGeometry(.028,.044,isBrute?.90:.76,10),M.wood,club).position.y=.32;
+        mesh(new THREE.CylinderGeometry(.046,.046,.14,10),M.glove,club).position.y=.54;
         const headClub=mesh(new THREE.DodecahedronGeometry(isBrute?.155:.115,1),M.stone,club); headClub.position.y=.68;
       }
     }
@@ -12411,11 +12434,32 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Citadela Sălbaticilor (bază fortificată cu ziduri, turnuri de pază, 1 piesă radio garantată și Căpetenie Boss) ---- */
   const citadelGroup=new THREE.Group(); scene.add(citadelGroup);
+  const warHorn=new THREE.Group();
+  function hitsHorn(p){
+    if(!warHorn.visible)return false;
+    const dx=p.x-warHorn.position.x,dz=p.z-warHorn.position.z,a=warHorn.rotation.y;
+    const along=dx*Math.sin(a)+dz*Math.cos(a);
+    return Math.abs(along)<1.48&&Math.hypot(dx*Math.cos(a)-dz*Math.sin(a),p.y-warHorn.position.y-along*.18)<.68+along*.17;
+  }
   (function buildCitadel(){
     const cx=CITADEL.x, cz=CITADEL.z, R=CITADEL.r, cy=heightAt(cx,cz);
     const gateAng=Math.atan2(SPAWN.x-cx, SPAWN.z-cz);
     const gateHalf=0.15;
     CITADEL.gateAng=gateAng;
+    const mast=mesh(new THREE.CylinderGeometry(.16,.31,12,10),M.trunk,citadelGroup);
+    mast.position.set(cx,cy+6,cz);addCollider(cx,cz,.31,11.6);
+    for(const y of [1,10.8,11.5])mesh(new THREE.CylinderGeometry(.32,.32,.19,12),M.steel,mast).position.y=y-6;
+    warHorn.position.set(cx,cy+12,cz);warHorn.rotation.y=gateAng+.94;
+    citadelGroup.add(warHorn);
+    const brass=new THREE.MeshStandardMaterial({color:0xffb846,metalness:.52,roughness:.32,emissive:0x582600,side:THREE.DoubleSide});
+    const bell=mesh(new THREE.LatheGeometry([[.15,-1.38],[.2,-1],[.32,.35],[.5,.9],[.82,1.32],[.84,1.4]].map(([r,y])=>new THREE.Vector2(r,y)),24),brass,warHorn);
+    bell.rotation.x=Math.PI/2-.18;
+    for(const [y,r] of [[-1.34,.18],[-.55,.27],[.36,.35],[1.36,.84]]){
+      const rim=mesh(new THREE.TorusGeometry(r,.06,8,24),y===1.36?brass:M.steel,bell);
+      rim.rotation.x=Math.PI/2;rim.position.y=y;
+    }
+    const throat=mesh(new THREE.CircleGeometry(.34,24),M.glove,bell);
+    throat.position.y=.38;throat.rotation.x=-Math.PI/2;
     CITADEL.gateX=cx+Math.sin(gateAng)*R;
     CITADEL.gateZ=cz+Math.cos(gateAng)*R;
 
@@ -13001,6 +13045,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     (function mergeCitadelStatic(){
       citadelGroup.updateMatrixWorld(true);
       const exclude=new Set();
+      warHorn.traverse(o=>exclude.add(o));
       (CITADEL.weaponPickups||[]).forEach(wp=>{ if(wp&&wp.group) wp.group.traverse(o=>exclude.add(o)); });
       const invRoot=new THREE.Matrix4().copy(citadelGroup.matrixWorld).invert();
       const buckets=new Map();
@@ -13614,6 +13659,20 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(ent.collar){ ent.collar.position.set(0, 0.58, 0.30); ent.collar.rotation.set(0,0,0); ent.collar.scale.setScalar(1); }
     ent.group.add(root);
     ent.glb=root;
+    if(ent.role==="boss"){
+      for(const name of ["1H_Axe","1H_Axe_Offhand","Mug"]){
+        const prop=root.getObjectByName(name);if(prop)prop.visible=false;
+      }
+      ent.prize=root.getObjectByName("2H_Axe");
+    }else if(ent.role==="bunkerBoss"){
+      const hand=root.getObjectByName("mixamorigRightHand");
+      if(hand){
+        const sword=makeHeldItem3D("metalSword");
+        sword.position.y=.095;sword.rotation.x=Math.PI/2;
+        hand.add(sword);ent.prize=sword;
+      }
+    }
+    if(ent.prize)ent.prize.visible=!ent.weaponTaken;
     ent._shOn=false;
     const clips=gltf.animations||[];
     if(clips.length){
@@ -13644,6 +13703,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const cAtk=prepClip(findClip([/^attack$/i, /melee_attack/i, /ranged_shoot/i, /attack/i, /bite/i, /chop/i]), false);
       const cDead=prepClip(findClip([/^death$/i, /death_a/i, /death/i, /die/i]), true);
       const acts={};
+      if(ent.role==="boss"){
+        const block=prepClip(findClip([/^Block_Hit$/i,/^Block$/i]),false);
+        if(block)acts.block=mixer.clipAction(block);
+      }
       if(cIdle) acts.idle=mixer.clipAction(cIdle);
       if(cWalk) acts.walk=mixer.clipAction(cWalk);
       if(cRun)  acts.run=mixer.clipAction(cRun);
@@ -13700,6 +13763,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     let want=cur;
     if(isDead){
       want=acts.death?"death":"idle";
+    } else if(ent.shieldT>0&&acts.block){
+      want="block";
     } else if(ent.atkAnimT>0&&acts.attack){
       want="attack";
     } else if(ent.animLockT<=0||cur==="attack"||cur==="death"){
@@ -15282,7 +15347,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Stare ---- */
   function newState(){
-    return {inv:{wood:0,stone:0,berry:0,raw:0,cooked:0,dried:0,fish:0,cookedFish:0,driedFish:0,arrow:0,parrow:0,farrow:0,torch:0,bone:0,hide:0,fur:0,herb:0,bandage:0,mush:0,toxic:0,radio:0,waterskin:0,cabinKey:0,bunkerKey:0,citadelKey:0},bottleWater:0,bottleFill:0,rawWaterDrinks:0,rawWaterT:0,tipsShown:{},
+    return {inv:{doubleAxe:0,metalSword:0,wood:0,stone:0,berry:0,raw:0,cooked:0,dried:0,fish:0,cookedFish:0,driedFish:0,arrow:0,parrow:0,farrow:0,torch:0,bone:0,hide:0,fur:0,herb:0,bandage:0,mush:0,toxic:0,radio:0,waterskin:0,cabinKey:0,bunkerKey:0,citadelKey:0},bottleWater:0,bottleFill:0,rawWaterDrinks:0,rawWaterT:0,tipsShown:{},
       axe:false,pick:false,knife:false,spear:false,bow:false,rod:false,
       wTier:{axe:0,pick:0,knife:0,spear:0,bow:0,rod:0},
       dur:{axe:0,pick:0,knife:0,spear:0,bow:0,rod:0},
@@ -15479,7 +15544,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     Aud.craft();
   }
   function devAdvanceTime(hours){
-    S.time=Math.max(0, S.time+(hours/24)*DAY);renewTrees();
+    S.time=Math.max(0, S.time+(hours/24)*DAY);renewTrees();updateResources(0);
     const di=Math.floor(S.time/DAY);
     if(di>S.dayIdx) S.dayIdx=di;
     updateStatsUI();
@@ -15522,7 +15587,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       say("⚡ DODGE!",850);
       return;
     }
-    const isMeleeEq=(S.equip==="axe"||S.equip==="pick"||S.equip==="knife"||S.equip==="spear");
+    const isMeleeEq=(heldWeapon()||S.equip==="axe"||S.equip==="pick"||S.equip==="knife"||S.equip==="spear");
     if(blockHeld && isMeleeEq && n>=2){
       if(blockT<0.28){
         hitStopT=0.085; shake=Math.min(1,shake+.25);
@@ -16448,9 +16513,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   ];
 
   /* ---- Meșteșugit ---- */
-  const NAMES={wood:"Wood",stone:"Stone",berry:"Berries",mush:"Mushrooms",raw:"Raw Meat",cooked:"Cooked Meat",dried:"Dried Meat",fish:"Raw Fish",cookedFish:"Roasted Fish",driedFish:"Dried Fish",rod:"Fishing Rod",
+  const NAMES={metalSword:"Guardian’s Metal Sword",doubleAxe:"Chieftain’s Double Axe",wood:"Wood",stone:"Stone",berry:"Berries",mush:"Mushrooms",raw:"Raw Meat",cooked:"Cooked Meat",dried:"Dried Meat",fish:"Raw Fish",cookedFish:"Roasted Fish",driedFish:"Dried Fish",rod:"Fishing Rod",
     arrow:"Arrows",parrow:"Poison Arrows",farrow:"Fire Arrows",torch:"Torches",bone:"Bones",hide:"Hide",fur:"Fur",herb:"Herbs",toxic:"Red Mushrooms",bandage:"Bandages",radio:"Radio Parts",waterskin:"Leather Waterskin",cabinKey:"Cabin Key",bunkerKey:"Bunker Key",citadelKey:"Citadel Key",steelAxeItem:"Steel Axe",compassItem:"Field compass",flashlightItem:"Tactical Flashlight"};
   const ITEM_DESC={
+    metalSword:"The Guardian’s metal sword. Second strongest melee weapon. Equip to slash or block.",
+    doubleAxe:"The Chieftain’s double-bladed axe. Strongest weapon. Kills an archer in one hit.",
     wood:"Basic material from trees and branches. Used for campfires, shelters, tools, weapons, and structures.",
     stone:"Hard stone from rocks and boulders. Essential for axes, pickaxes, knives, spears, arrows, and cauldrons.",
     berry:"Fresh wild berries. Edible right away: +12 hunger, +8 thirst. Easy to forage from bushes.",
@@ -16966,7 +17033,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   // Coordinates are percentages of the open pack. Each pocket keeps its contents
   // in place even when neighboring stacks run out.
+  function prizeIcon(path){
+    const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><g transform="rotate(40 32 32)" stroke="#241e16" stroke-width="2"><path fill="#95532b" d="M28 14h8v46h-8z"/><path fill="#dce7ec" d="${path}"/></g></svg>`;
+    return "data:image/svg+xml,"+encodeURIComponent(svg);
+  }
+  ICONS.metalSword=prizeIcon("M32 0l6 10v31h8v5H18v-5h8V10z");
+  ICONS.doubleAxe=prizeIcon("M28 10L12 3Q4 18 12 33l16-10h8l16 10q8-15 0-30L36 10z");
   const packPockets=[
+    [["metalSword","doubleAxe"],[10,90],34.5,12.5],
     // Top zip, inner sleeves, and the two halves of the front organizer.
     [["cabinKey","bunkerKey","citadelKey"],[39,50,61],17.5,9.5],
     [["arrow","parrow","farrow","torch"],[32,43,57,68],28.2,10.5],
@@ -17855,7 +17929,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         else if(nP>0) lbl=`E — Recover ammo (${nP}) · Knife to harvest`;
         else lbl=S.knife?"Equip your knife to harvest resources":"You need a Knife to harvest resources";
         const sLbl=s===citadelBossRef&&chiefHasKey()?"E — Take Citadel Key from Chieftain":(s.role==="bunkerBoss"&&!S.bunkerKeyLooted)?"E — Take Bunker Key from Guardian":lbl;
-        tryPick("savageCarcass",s,sLbl,s.x,savageBaseY(s)+.32,s.z,3.4,1.05);
+        const prize=bossPrize(s);
+        tryPick("savageCarcass",s,prize?(sLbl===lbl?"E — Take "+NAMES[prize]:sLbl+" + "+NAMES[prize]):sLbl,s.x,savageBaseY(s)+.32,s.z,3.4,1.05);
       }
     }
     tryPick("climb",null,"E — Climb tower",TOWER.x,towerY+1.2,TOWER.z+3.76,4.2,1.35,4.0);
@@ -18053,6 +18128,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     S.inv.cabinKey=1;
     if(cabinBearRef.keyPendant)cabinBearRef.keyPendant.visible=false;
     showLootPopup("Added to backpack",[["+1 Cabin Key",true]]);
+  }
+  function setWeaponTaken(e,taken){
+    e.weaponTaken=taken;
+    if(e.prize)e.prize.visible=!taken;
+  }
+  function bossPrize(e){
+    if(e.weaponTaken)return null;
+    return e.role==="boss"?"doubleAxe":e.role==="bunkerBoss"?"metalSword":null;
   }
   function chiefHasKey(){
     return !S.altarUnlocked&&!S.citadelKeyLooted&&!remains.some(b=>b.items.citadelKey);
@@ -18304,6 +18387,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       carry[recipe]=1-flip;
     }
     if(e.isCabinGuard&&!S.cabinKeyLooted)items.cabinKey=1;
+    const prize=bossPrize(e);
+    if(prize)items[prize]=1;
     if(e.role==="bunkerBoss"&&!S.bunkerKeyLooted)items.bunkerKey=1;
     if(e===citadelBossRef&&chiefHasKey())items.citadelKey=1;
     return items;
@@ -18340,7 +18425,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
   }
   function resetLife(e){
-    e.combatUntil=e._checkAt=0;e.chase=false;
+    e.combatUntil=e._checkAt=0;e.chase=false;e.search=null;e.shieldT=0;
+    setWeaponTaken(e,false);
     if(e.isCabinGuard){
       e.pursuing=e.returningHome=false;e.patrolIndex=null;
       e.chargeT=e.roarT=e.slamWindT=e.telegraphT=e.recoverT=0;
@@ -18358,9 +18444,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     startLocomotion(e);
   }
   function actorData(e){
-    return [e.decayAt||0,e.poisonT||0,e.backOff||0,e.withdrawX||0,e.withdrawZ||0,e.recaptureMarch?1:0,e.reclaimT||0,e.huntT||0,e.burning?1:0,e.dogCD||0,e.perchY??null,e.stage||0,e.phase2?1:0,e.enraged?1:0,e.slamCd||0,e.roarT||0,e.chargeCd||0,e.cd||0,e.cooldown||0];
+    return [e.decayAt||0,e.poisonT||0,e.backOff||0,e.withdrawX||0,e.withdrawZ||0,e.recaptureMarch?1:0,e.reclaimT||0,e.huntT||0,e.burning?1:0,e.dogCD||0,e.perchY??null,e.stage||0,e.phase2?1:0,e.enraged?1:0,e.slamCd||0,e.roarT||0,e.chargeCd||0,e.cd||0,e.cooldown||0,e.search||null,!!e.weaponTaken];
   }
   function resumeActor(e,v){
+    setWeaponTaken(e,!!v?.[20]);e.search=v?.[19]||null;
     if(e.carcass)e.decayAt=v?.[0]||S.time+gameHour;
     if(!e.alive)return;
     if(!v)return;
@@ -18372,7 +18459,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function saveWorld(){
     return {remains:remains.map(b=>[b.x,b.z,b.y,b.items]),animals:animals.map(actorData),savages:savages.map(actorData),
-      weatherTimer,hornCD,cabin:CABIN.crateObj.loot,bunker:BUNKER.crateObj.loot,
+      weatherTimer,hornCD,hornBroken:!warHorn.visible,cabin:CABIN.crateObj.loot,bunker:BUNKER.crateObj.loot,
       altar:fires.find(f=>f.permanent)?.roasts.map(packRoast),spikes:defSpikes.map(t=>t.cd||0)};
   }
   function loadWorld(d){
@@ -18381,7 +18468,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(world.bunker)BUNKER.crateObj.loot=world.bunker;
     for(const b of world.remains||[])bundle(...b);
     defSpikes.forEach((t,i)=>t.cd=world.spikes?.[i]||0);
-    weatherTimer=world.weatherTimer??weatherTimer;hornCD=world.hornCD||0;
+    weatherTimer=world.weatherTimer??weatherTimer;hornCD=world.hornCD||0;warHorn.visible=!world.hornBroken;
     const altar=fires.find(f=>f.permanent);if(altar)restoreRoasts(altar,world.altar);
     // Recover a part stranded in a partially opened wild crate in a legacy save.
     if(!d.extra&&S.rescueT<0&&!S.heliDown){
@@ -18508,7 +18595,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function updateResources(dt){
     for(const r of busyResources){
       if(r.left<=0&&(r.type==="bush"||r.type==="mush")){
-        r.regrow-=dt*(S.winter?.3:1);if(r.regrow<=0)restoreResource(r);
+        if(r.type==="bush")r.regrow=r.growAt-S.time;
+        else r.regrow-=dt*(S.winter?.3:1);
+        if(r.regrow<=0)restoreResource(r);
       }
       if(!r.shake&&(r.left>0||!r.regrow))busyResources.delete(r);
       if(r.shake>0){ r.shake=Math.max(0,r.shake-dt);
@@ -19077,6 +19166,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(!fresh) return;
       const s=t.ref, nP=(s.embeddedProj&&s.embeddedProj.length)||0;
       if(s.alive||!s.carcass)return;
+      const prize=bossPrize(s);
+      if(prize){
+        S.inv[prize]++;setWeaponTaken(s,true);
+        const key=s===citadelBossRef?chiefHasKey()?"citadelKey":null:!S.bunkerKeyLooted?"bunkerKey":null;
+        if(key){S[key+"Looted"]=true;S.inv[key]=1;}
+        Aud.craft();say("Taken: "+NAMES[prize]+(key?" + "+NAMES[key]:"")+". Equip from backpack.",3800);
+        return;
+      }
       if(s===citadelBossRef&&chiefHasKey()){
         S.citadelKeyLooted=true; S.inv.citadelKey=1; Aud.craft();
         say("Citadel Key acquired. You can now open the altar chest.",3600);
@@ -19454,7 +19551,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function depleteResource(r){
     if(r.logCol){removeBoxColliders([r.logCol]);r.logCol=null;}
     if(r.type==="crate"){ r.lid.rotation.x=-1.55; if(r.lootGroup) r.lootGroup.visible=true; return; }
-    if(r.type==="bush"){ if(r.instPool) syncResourceInstance(r,false); else r.berries.forEach(b=>b.visible=false); busyResources.add(r);r.regrow=90; return; }
+    if(r.type==="bush"){ if(r.instPool) syncResourceInstance(r,false); else r.berries.forEach(b=>b.visible=false); busyResources.add(r);r.growAt=S.time+DAY;r.regrow=DAY; return; }
     if(r.type==="mush"||r.type==="stick"||r.type==="pebble"){ if(r.instPool) syncResourceInstance(r,false); else if(r.group) r.group.visible=false; if(r.type==="mush")busyResources.add(r);r.regrow=170; return; }
     if(r.type==="totem"){ r.glow.material.emissiveIntensity=0; r.glow.visible=false; return; }
     if(r.type==="tree"){ if(r.inst&&!r.group) materializeInstTree(r); leaveStump(r);r.falling=0.001; r.fallDir=Math.atan2(r.x-S.px,r.z-S.pz); return; }
@@ -19556,7 +19653,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function damageSavage(s,dmg,src,weapon=src==="melee"?S.equip:src){
     if(src==="bow"||src==="melee"||src==="pet"||src==="trap"||src==="spikes")markCombat(s);
-    if((s.origCitadel||s.inCitadel)&&src!=="fire"&&src!=="poison")alarm();
+    if((s.origCitadel||s.inCitadel)&&src!=="fire"&&src!=="poison")alarm(s);
     if(src==="pet"){ gainColtXP(5); if((S.coltLv||1)>=2) s.biteSlow=.9; dmg*=(1+((S.coltLv||1)-1)*0.25); }
     if(S.challenges&&S.challenges.includes("boss1")) dmg*=1.15;
     s.hp-=dmg; s.hurt=.25; s.flinchT=src==="pet"?.10:.28; s.aiState="Alert";
@@ -19593,7 +19690,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(s.role==="boss"){
         S.inv.bone+=4; S.inv.hide+=3; S.inv.arrow+=6; S.inv.cooked+=2;
         Aud.ach();
-        say("You defeated the Citadel Chieftain! (+4 bones, +3 hide, +6 arrows, +2 cooked meat). Loot his Citadel Key to open the altar chest!",5400);
+        say("You defeated the Citadel Chieftain! (+4 bones, +3 hide, +6 arrows, +2 cooked meat). Loot his double axe and Citadel Key!",5400);
       } else {
         const rName=s.role==="brute"?"a savage brute":s.role==="archer"?"a savage archer":"a savage";
         say((src==="pet"?`Fang took down ${rName}.`:`You took down ${rName}.`)+" Approach with a Knife to harvest resources.",3600);
@@ -19632,7 +19729,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const fx=-Math.sin(S.yaw), fz=-Math.cos(S.yaw);
     const spT=wTier("spear"), axT=wTier("axe"), knT=wTier("knife");
     const reach=S.equip==="spear"?(3.4+spT*.36):2.8, fl=lvl("fight");
-    const baseDmg=S.equip==="spear"?([0,2.1,3.4,5.2][spT]||2):S.equip==="axe"?([0,1.6,2.6,4.2][axT]||1.5):S.equip==="knife"?([0,1.5,2.4][knT]||1.4):S.equip==="pick"?1.5:1;
+    const prize=heldWeapon();
+    const baseDmg=prize==="doubleAxe"?20:prize==="metalSword"?14:S.equip==="spear"?([0,2.1,3.4,5.2][spT]||2):S.equip==="axe"?([0,1.6,2.6,4.2][axT]||1.5):S.equip==="knife"?([0,1.5,2.4][knT]||1.4):S.equip==="pick"?1.5:1;
     let dmg=baseDmg*(1+(fl-1)*.15);
     const crit=Math.random()<.05+.05*(fl-1)+(S.equip==="axe"&&axT>=3?.15:0); if(crit) dmg*=2;
     let bestAnim=null, bestAnimD=99;
@@ -19674,7 +19772,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       let dd=dmg+1;
       if(S.crouch&&!s.chase){ dd*=3; S.stats.sneak++; say("Stealth Attack!",1000); }
       else if(crit) say("Critical Hit!",900);
-      damageSavage(s,dd,"melee");
+      if(prize==="doubleAxe"&&s.role==="archer")dd=Math.max(dd,s.hp);
+      damageSavage(s,dd,"melee",prize||S.equip);
       if(TOOL_DUR[S.equip]) wearTool(S.equip,1);
       return;
     }
@@ -19965,6 +20064,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const p=ar.m.position;
         if(Math.hypot(p.x,p.z)>RADIUS+10){ vanish=true; break; }
         if(p.y<heightAt(p.x,p.z)+.06){ stuck=true; break; }
+        if(ar.kind==="arrow"&&hitsHorn(p)){
+          warHorn.visible=false;vanish=true;Aud.chop();hitMark();
+          sparks.burst(p.x,p.y,p.z,24);say("War horn destroyed. The citadel can no longer sound the alarm.",3500);
+          break;
+        }
         if(cutsDeck(ax0,ay0,az0,p.x,p.y,p.z)||projectileHitsSolid(p.x,p.y,p.z)){ Aud.chop(); stuck=true; break; }
         for(const a of animals){
           if(!a.alive||a.tame) continue;
@@ -19985,6 +20089,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           const svSc=sv.baseScale||1, svBaseY=savageBaseY(sv);
           if(p.y>svBaseY+.04&&Math.hypot(p.x-sv.x,p.z-sv.z)<.85*svSc&&Math.abs(p.y-(svBaseY+1.0*svSc))<1.12*svSc){
             const bBase=ar.kind==="spear"?([0,4.2,6.2,9.0][ar.tier||1]||4.2):([0,3.2,4.8,6.8][ar.tier||1]||3.2);
+            if(sv.role==="boss"&&ar.kind==="arrow"){
+              sv.shieldT=.55;sv.aggro=Math.max(sv.aggro,8);
+              sv.lastSeenX=S.px;sv.lastSeenZ=S.pz;sv.investigateT=10;
+              Aud.mine();sparks.burst(p.x,p.y,p.z,10);alarm(sv);
+              vanish=true;break;
+            }
             embedProjectileInEntity(ar,sv);
             const spMult=ar.fire?2.0:ar.kind==="spear"?1:.75;
             damageSavage(sv,(bBase+(hl-1)*.45)*spMult*(ar.pow||1),"bow",ar.kind==="spear"?"spear":"bow");
@@ -20317,9 +20427,31 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     s.dodgeWait=.25;return false;
   }
   let hornCD=0;
-  function alarm(){
-    if(hornCD<=0){Aud.horn();hornCD=40;}
-    else hornCD=Math.max(8,hornCD);
+  function alarm(source){
+    if(!warHorn.visible||hornCD>0||godMode)return;
+    Aud.horn();hornCD=40;
+    const c=CITADEL;
+    for(const s of savages){
+      if(s===source||!s.alive||s.wasChasing||s.chase||s.provokedT>0||s.relief||s.recaptureMarch||s.onTower||s.climbMode)continue;
+      const radius=dist(s.x,s.z,c.x,c.z);
+      if(radius>100)continue;
+      s.search={time:90,inside:radius<c.r,next:0};
+      s.route=null;s.investigateT=s.aggro=s.huntT=0;
+    }
+  }
+  function searchCitadel(s,dt){
+    const q=s.search,c=CITADEL;
+    q.next-=dt;
+    if(q.next>0&&dist(s.x,s.z,q.x,q.z)>1.6)return;
+    // Alternate between courtyard and perimeter. waypointFor routes through the gate.
+    for(let i=0;i<16;i++){
+      const a=Math.random()*Math.PI*2,r=q.inside?6+Math.random()*13:c.r+4+Math.random()*9;
+      const x=c.x+Math.sin(a)*r,z=c.z+Math.cos(a)*r;
+      if(!walkable(x,z,.7))continue;
+      q.x=x;q.z=z;q.inside=!q.inside;q.next=s.perchY!=null?3:36;
+      s.route=null;return;
+    }
+    q.x=c.gateX;q.z=c.gateZ;q.next=4;
   }
   function muster(s){
     const c=CITADEL,far=Math.random()<.48;
@@ -20352,11 +20484,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     const p=waypointFor(s,s.x,s.z,tx,tz,.54,dt);
     s.marchX=(p?.x??tx)-s.x;s.marchZ=(p?.z??tz)-s.z;
-    s.marchSpeed=s.role==="boss"?6.15:6.8;
+    s.marchSpeed=s.role==="boss"?4.3:6.8;
   }
   function reinforcementClock(dt,sleeping=false){
     hornCD=Math.max(0,hornCD-dt);
     for(const s of savages){
+      if(s.search&&(s.search.time-=dt)<=0)s.search=null;
       if(!s.origCitadel)continue;
       if(!s.alive&&s.reclaimT>0&&(s.reclaimT-=dt)<=0){
         muster(s);
@@ -20939,7 +21072,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     for(const s of savages){
       let dt=step;
       if(!s.alive){ if(s.burnFlame) s.burnFlame.visible=false; s.burning=false; tickBody(s,dt); continue; }
-      if(!s.recaptureMarch&&!s.huntT&&!s.burning&&!s.aggro&&!s.chase&&!s.climbMode&&!s.provokedT&&!s.investigateT&&!s.bloodRaider&&!nightHunterSet.has(s)&&(s.x-S.px)**2+(s.z-S.pz)**2>140*140){
+      if(!s.search&&!s.recaptureMarch&&!s.huntT&&!s.burning&&!s.aggro&&!s.chase&&!s.climbMode&&!s.provokedT&&!s.investigateT&&!s.bloodRaider&&!nightHunterSet.has(s)&&(s.x-S.px)**2+(s.z-S.pz)**2>140*140){
         s.group.visible=false;dt+=s._aiDt||0;if(dt<.12){s._aiDt=dt;continue;}
       }else dt+=s._aiDt||0;
       s._aiDt=0;
@@ -20965,6 +21098,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const d=dist(s.x,s.z,S.px,S.pz);
       const isBoss=s.role==="boss", isBunkerBoss=s.role==="bunkerBoss", isBrute=s.role==="brute"||isBunkerBoss, isArcher=s.role==="archer";
       const leader=isBoss||isBunkerBoss;
+      if(isBoss)s.shieldT=Math.max(0,(s.shieldT||0)-dt);
       s.biteSlow=Math.max(0,(s.biteSlow||0)-dt);s.stunT=Math.max(0,(s.stunT||0)-dt);
       s.huntT=Math.max(0,(s.huntT||0)-dt);
       passingStrike(s,fang,s.x,s.z,dt);
@@ -20984,7 +21118,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const gz=s.guardZone||"forest";
       const dPlayerCit=dist(S.px,S.pz,CITADEL.x,CITADEL.z);
       const dSelfCit=dist(s.x,s.z,CITADEL.x,CITADEL.z);
-      if(noise>.22&&dist(s.x,s.z,noiseX,noiseZ)<44&&gz!=="sanctum"&&gz!=="courtyard"){
+      if(!s.search&&noise>.22&&dist(s.x,s.z,noiseX,noiseZ)<44&&gz!=="sanctum"&&gz!=="courtyard"){
         s.lastSeenX=noiseX; s.lastSeenZ=noiseZ; s.investigateT=Math.max(s.investigateT,10);
       }
       let dx=0,dz=0,sp=0, facePlayer=false;
@@ -21010,8 +21144,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       } else if(gz==="gate"){
         zoneUnlocked=(dPlayerCit<CITADEL.r+16)||(d<24)||(s.aggro>0);
       }
+      if(s.search)zoneUnlocked=true;
       /* Dacă jucătorul fuge departe de Citadelă, gărzile interioare se întorc să păzească baza */
-      if(!s.recaptureMarch&&!s.huntT&&s.provokedT<=0&&s.inCitadel&&!perched&&dPlayerCit>CITADEL.r+24&&dSelfCit>CITADEL.r+4){
+      if(!s.search&&!s.recaptureMarch&&!s.huntT&&s.provokedT<=0&&s.inCitadel&&!perched&&dPlayerCit>CITADEL.r+24&&dSelfCit>CITADEL.r+4){
         zoneUnlocked=false; s.aggro=0; s.investigateT=0;
       }
 
@@ -21039,7 +21174,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const sFwdX=Math.sin(g.rotation.y), sFwdZ=Math.cos(g.rotation.y);
       const dirToPx=(S.px-s.x)/(d||1), dirToPz=(S.pz-s.z)/(d||1);
       const viewDot=sFwdX*dirToPx+sFwdZ*dirToPz;
-      const alertNow=(s.wasChasing||s.aggro>0||s.investigateT>0);
+      const alertNow=(s.search||s.wasChasing||s.aggro>0||s.investigateT>0);
       const fovThresh=alertNow?0.12:0.46; /* ~125° în patrulă, ~165° când e deja în alertă */
       const inFOV=viewDot>=fovThresh;
       const maxCheckD=Math.max(sightRange*1.25,40);
@@ -21062,9 +21197,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       const nightRaidSense=(night&&!s.inCitadel&&!campFire&&d<34&&inFOV&&hasLOS);
       const canSeePlayer=!godMode&&zoneUnlocked&&!nightCampDeterred&&hasLOS&&((d<sightRange&&inFOV)||(s.wasChasing&&d<sightRange*1.22)||(s.aggro>0&&d<sightRange*1.35)||nightRaidSense);
-      const canEngage=canSeePlayer || (!godMode&&!perched&&!isArcher&&!!playerTower&&(d<15||s.huntT>0||s.wasChasing||s.aggro>0||s.provokedT>0)&&d<36);
+      if(canSeePlayer||heardClose||s.provokedT>0)s.search=null;
+      const canEngage=canSeePlayer || (!s.search&&!godMode&&!perched&&!isArcher&&!!playerTower&&(d<15||s.huntT>0||s.wasChasing||s.aggro>0||s.provokedT>0)&&d<36);
       if(s.recaptureMarch){march(s,dt);dx=s.marchX;dz=s.marchZ;sp=s.marchSpeed;}else
       if(s.burning&&!perched){ dx=s.x-(nf?nf.x:godMode?s.x:S.px)+Math.sin(elapsed*5+s.homeX)*3; dz=s.z-(nf?nf.z:godMode?s.z:S.pz)+Math.cos(elapsed*5+s.homeZ)*3; sp=5.8; }
+      else if(s.search){
+        searchCitadel(s,dt);
+        dx=s.search.x-s.x;dz=s.search.z-s.z;sp=perched?0:3.9;
+      }
       else if(!godMode&&!leader&&!perched&&!isArcher&&s.waterFleeT>0){
         /* Shot with bow from water: retreat inland away from player until safe */
         dx=s.x-S.px; dz=s.z-S.pz; sp=5.2;
@@ -21114,7 +21254,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       else if(canEngage){
         if(canSeePlayer)markCombat(s);
-        if((s.origCitadel||s.inCitadel)&&!s.wasChasing)alarm();
+        if((s.origCitadel||s.inCitadel)&&!s.wasChasing)alarm(s);
         s.chase=true; facePlayer=true;
         s.lastSeenX=S.px; s.lastSeenZ=S.pz; s.investigateT=10;
         s.cryCd=Math.max(0,(s.cryCd||0)-dt);
@@ -21130,8 +21270,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         /* Boss Faza 2 (<55% HP): furie, cheamă toate gărzile rămase din Citadelă, atacuri cu șarjă */
         if(isBoss&&!s.enraged&&s.hp<s.max*.55){
           s.enraged=true; Aud.roar(s); shake=Math.min(1,shake+.65);
-          alertSavageSquad(s,S.px,S.pz,45,true);
-          say("The Citadel Chieftain enters a rage and summons his guards!",3600);
+          alarm(s);
+          say("The Citadel Chieftain enters a rage!",3600);
         }
         const toPx=S.px-s.x, toPz=S.pz-s.z, toLen=Math.hypot(toPx,toPz)||1;
         const ux=toPx/toLen, uz=toPz/toLen, perpX=-uz, perpZ=ux;
@@ -21331,8 +21471,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
         s.chase=true;
       }
-      const dodging=!godMode&&arrowThreat(s,d,hasLOS,dt);
+      const dodging=!isBoss&&!s.search&&!godMode&&arrowThreat(s,d,hasLOS,dt);
       if(dodging){dx=s.sideX;dz=s.sideZ;sp=s.sideSpeed;facePlayer=true;}
+      if(isBoss)sp=Math.min(sp,4.3);
       if(s.biteSlow>0)sp*=.55;
       if(s.stunT>0)sp=0;
       const prevSX=s.x,prevSZ=s.z;
@@ -23638,7 +23779,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(window._updateGroundDetail) window._updateGroundDetail(S.px, S.pz);
     if(hitStopT>0){ hitStopT=Math.max(0,hitStopT-dt); dt*=0.12; }
     dodgeCd=Math.max(0,dodgeCd-dt);
-    const isMeleeForBlk=(S.equip==="axe"||S.equip==="pick"||S.equip==="knife"||S.equip==="spear");
+    const isMeleeForBlk=(heldWeapon()||S.equip==="axe"||S.equip==="pick"||S.equip==="knife"||S.equip==="spear");
     blockHeld=!!(aiming&&isMeleeForBlk&&!climbState&&!S.swimming);
     if(blockHeld) blockT+=dt; else blockT=0;
     const dodgeStep=dodgeT>0?12.5*dt:0;
@@ -24066,6 +24207,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     else if(S.equip==="item"&&S.heldItem==="waterskin"){
       const wSt=S.bottleFill>0?(S.bottleWater===2?`clean ${Math.round(S.bottleFill)}%`:`unboiled ${Math.round(S.bottleFill)}%`):"empty";
       hint.textContent=gpActive?`RT — Drink (${wSt}) · B — Drop · X — Backpack`:`Click — Drink (${wSt}) · E — Store in backpack`; hint.style.display="block";
+    }
+    else if(heldWeapon()){
+      hint.textContent=(gpActive?"RT":"Click")+" — Attack ("+NAMES[S.heldItem]+")";hint.style.display="block";
     }
     else if(S.equip==="item"&&S.heldItem){
       const nm=NAMES[S.heldItem]||S.heldItem;
@@ -25037,7 +25181,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(!running||ended) return;
     try{
       localStorage.setItem(slotKey(settings.slot),JSON.stringify({
-        worldId,S,platform:packTower(),extra:saveWorld(), res:resources.map(r=>r.stump?[r.falling?4:r.left,"log",0,r.fallDir||0,r.growAt]:r.type==="crate"?[r.left,r.type,r.part?1:0,null,r.opened?r.loot:null]:[r.left,r.type,0,r.left<=0?r.regrow:null]),
+        worldId,S,platform:packTower(),extra:saveWorld(), res:resources.map(r=>r.stump?[r.falling?4:r.left,"log",0,r.fallDir||0,r.growAt]:r.type==="crate"?[r.left,r.type,r.part?1:0,null,r.opened?r.loot:null]:r.type==="bush"&&!r.left?[0,"bush",0,null,r.growAt]:[r.left,r.type,0,r.left<=0?r.regrow:null]),
         timber:sublogs.filter(l=>!l.isForestLog&&l.left>0).map(l=>[l.x,l.z,l.group.rotation.y,l.left]),
         fires:fires.filter(f=>!f.permanent).map(f=>[f.x,f.z,f.life,f.roasts.map(packRoast)]),
         shel:shelters.map(s=>[s.x,s.z,s.rot]),
@@ -25084,7 +25228,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function resetWorld(){
     for(const b of remains)scene.remove(b.group);
-    remains.length=0;busyResources.clear();hornCD=0;
+    remains.length=0;busyResources.clear();hornCD=0;warHorn.visible=true;
     S=newState(); S.diff=settings.diff; S.mode=settings.mode; rainTarget=0; fogTarget=0; weatherTimer=280+Math.random()*180; elapsed=0; flash=0; grounded=true; wolfWarn=0; warnT=0;
     saveTimer=0; hudTimer=0; attackCd=0; swing=0; intCd=0; interactHeld=false; interactPressed=false; bobT=0; msgTimer=0; lightning=0; lightT=8; thunderIn=-1; howlT=25; shake=0; stepT=0; toastT=0; tipT=0; hitT=0; rotorT=0; fov=activeBaseFov(); noise=0; noiseX=0; noiseZ=0; joy.x=0; joy.y=0; joy.mag=0; mouseDown=false; lookId=null; if(document.pointerLockElement&&document.exitPointerLock) document.exitPointerLock();
     achQueue.length=0; for(const k in tipsShown) delete tipsShown[k];
@@ -25197,7 +25341,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           if(r.lootGroup)r.lootGroup.visible=!!r.left;
           if(r.radioProp)r.radioProp.visible=!!r.loot.radio;
         }else if(r.type==="crate"&&r.left===0){if(r.lootGroup)r.lootGroup.visible=false;}
-        if(r.type!=="log"&&r.left<=0&&v?.[3]>0)r.regrow=v[3];
+        if(r.type==="bush"&&!r.left){
+          if(Number.isFinite(v?.[4]))r.growAt=v[4];
+          if(r.growAt<=S.time)restoreResource(r);
+        }else if(r.type!=="log"&&r.left<=0&&v?.[3]>0)r.regrow=v[3];
       });
       if(Array.isArray(d.timber))for(const l of d.timber){
         if(Array.isArray(l)&&l.length===4&&l.every(Number.isFinite)&&l[3]>0)splitPiece(l[0],l[1],l[2],Math.min(l[3],2));
@@ -25609,7 +25756,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(shot)return;
     if(!running||paused||coarse) return;
     if(e.button===2){
-      if(S.equip==="bow"||S.equip==="spear"){ mouseAim=true; aiming=true; }
+      if(heldWeapon()||S.equip==="bow"||S.equip==="spear"){ mouseAim=true; aiming=true; }
       return;
     }
     mouseDown=true;
@@ -26060,7 +26207,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       else { gpSprintToggle=!gpSprintToggle; if(gpSprintToggle) S.crouch=false; }
     }
     if(!gpStickMoving||S.stam<=0||S.crouch) gpSprintToggle=false;
-    const canAimEq=S.equip==="bow"||S.equip==="spear";
+    const canAimEq=heldWeapon()||S.equip==="bow"||S.equip==="spear";
     aiming=(bL2&&canAimEq)||mouseAim;
     gpSprint=gpSprintToggle||bL3||(bL2&&!canAimEq);
     /* X (buttons[2]) = Interacțiune (apăsare sau ținut apăsat) */
