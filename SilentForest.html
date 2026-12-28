@@ -21328,6 +21328,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     #film::before{content:"";position:absolute;inset:6% 0;box-shadow:inset 0 0 9vw #080e1533;pointer-events:none}
     .cinematic #vpad,.cinematic #hud,.cinematic #touchControls,.cinematic #perfHud,.cinematic #godBadge,.cinematic #sunGlare,.cinematic #crosshair{visibility:hidden!important}
     #filmVeil,#filmText{position:absolute;inset:0;background:#000}
+    #filmShade,#curtainShade{position:absolute;inset:0;background:radial-gradient(ellipse closest-side,transparent 30%,#0009 105%,black 160%)}
     #filmText{display:flex;flex-direction:column;align-items:center;justify-content:center;font:normal clamp(32px,6vw,104px)/1.12 Georgia,serif;letter-spacing:.04em;background:none;padding:4vh}
     #filmText small,#filmText em{font:600 clamp(10px,1.15vw,17px)/1.6 system-ui;letter-spacing:.24em;text-transform:uppercase;color:#e3bd80;margin:1.1em auto}
     #filmText em{letter-spacing:0;font:italic clamp(14px,1.8vw,32px) Georgia;text-transform:none;color:#ede7d4}
@@ -21343,7 +21344,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       #filmLine{max-width:92vw}
     }
     #film button{position:absolute;right:2%;bottom:1%;min-height:25px;padding:5px 11px;background:transparent;color:#eee4d5bc;border:0;font:11px system-ui;letter-spacing:.06em;cursor:pointer;text-shadow:0 1px 4px #000}
-  </style><div id="filmVeil"></div><div id="filmText"></div><div id="filmLine"></div><button id="filmSkip">Skip scene &nbsp; Enter / A</button>`;
+  </style><div id="filmShade"></div><div id="filmVeil"></div><div id="filmText"></div><div id="filmLine"></div><button id="filmSkip">Skip scene &nbsp; Enter / A</button>`;
   document.body.append(film);
   $('filmSkip').onclick=skipShot;
   function timecode(s,game=false){
@@ -21468,7 +21469,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const sunUV=u.sun.value;
     if(park){
       sunUV.set(.29,.196,-1).normalize().multiplyScalar(132).project(camera);
-      sunUV.set(sunUV.x*.5+.5,sunUV.y*.5+.5,1);
+      sunUV.set(sunUV.x*.5+.5,sunUV.y*.5+.5,sunUV.z<1?1:0);
     }else sunUV.z=0;
     u.mist.value=park?.005:shot.name==='call'&&shot.t<6.78?.018:.0055;
     u.exposure.value=park?.91:1.03+.58*night;
@@ -21488,7 +21489,50 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     camera.fov=Math.min(103,360/Math.PI*Math.atan(Math.tan(f*Math.PI/360)*fit));
     camera.updateProjectionMatrix();camera.updateMatrixWorld();
   }
+  // Keep this layer independent of both the game HUD and the film titles.
+  const curtain=document.createElement('div');
+  curtain.style.cssText='position:fixed;inset:0;z-index:2147483647;pointer-events:none;opacity:0;background:black';
+  const shadeLayer=document.createElement('div');
+  shadeLayer.id='curtainShade';
+  shadeLayer.style.cssText='position:fixed;z-index:2147483646;pointer-events:none;opacity:0';
+  document.body.append(shadeLayer,curtain);
+  function fadeCurtain(dark){
+    const options={duration:dark?480:660,easing:'ease-in-out'};
+    shadeLayer.animate([{opacity:0},{opacity:1},{opacity:0}],options);
+    curtain.style.opacity=dark?1:0;
+    return curtain.animate([{opacity:dark?0:1},{opacity:dark?1:0}],options).finished;
+  }
+  const painted=()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  let switching=false,returning=false;
+  async function cover(change,black=false){
+    if(switching)return;
+    switching=true;
+    if(black)curtain.style.opacity=1;
+    else await fadeCurtain(true);
+    await painted();
+    await change();
+    if(shot){
+      filmFrame(0);
+      await painted();
+      curtain.style.opacity=0;
+    }else{
+      // Gameplay restores its camera and draws in the regular frame loop.
+      returning=true;
+    }
+    last=performance.now();
+    switching=false;
+  }
+  function revealGame(){
+    returning=false;
+    fadeCurtain(false);
+  }
   function startShot(name){
+    if(shot)return;
+    shot={name,t:0};
+    S.sequence=name;
+    cover(()=>{shot=null;return prepareShot(name);});
+  }
+  async function prepareShot(name){
     const continuing=!!shot;
     if(shot?.light)scene.remove(shot.light);
     shot?.effects?.release();
@@ -21533,8 +21577,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const g=shot.dog?.group;
       if(g)shot.dogPose={g,p:g.position.clone(),q:g.quaternion.clone(),v:g.visible};
     }
-    if(name==='year'){Aud.silence();hatch.visible=false;cabinLamp.intensity=0;}
-    if(name==='park'){meadow=makePark(shot.dog);Aud.park(true);}
+    if(name==='year'){Aud.silence();cabinLamp.intensity=0;}
+    if(name==='park'){meadow=await makePark(shot.dog);Aud.park(true);}
     if(name==='end'){Aud.park(false);if(meadow)meadow.release();meadow=null;}
   }
   function exitFilm(){
@@ -21553,15 +21597,18 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     resetConsole();gpPrev[0]=true;
   }
   function nextShot(){
+    if(shot)cover(advanceShot,shot.t>=sequence[shot.name]);
+  }
+  function advanceShot(){
     if(!shot)return;
     switch(shot.name){
       case 'call':
         S.rescueT=100;S.waves=1;exitFilm();dispatchWave(1);saveGame();lockPointer();
         say('Hold out for 100 seconds. The signal drew a hunting party.',5000);return;
-      case 'lift':startShot('year');return;
-      case 'year':startShot('park');return;
-      case 'park':startShot('end');return;
-      case 'end':startShot('credits');return;
+      case 'lift':return prepareShot('year');
+      case 'year':return prepareShot('park');
+      case 'park':return prepareShot('end');
+      case 'end':return prepareShot('credits');
       case 'credits':exitFilm();endGame('rescue');return;
     }
   }
@@ -21569,12 +21616,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function filmFrame(dt,draw=true){
     if(!shot)return;
     const s=shot,gp=getPhysicalGamepad(),a=!!gp&&gpBtn(gp,0);
-    if(a&&!s.held&&s.t>.35){nextShot();return;}
+    if(!switching&&a&&!s.held&&s.t>.35){nextShot();return;}
     s.held=a;s.t+=dt;
     const t=s.t,n=s.name,len=sequence[n];
-    if(t>=len){nextShot();return;}
+    if(t>=len){$('filmVeil').style.opacity=1;$('filmText').style.opacity=0;nextShot();return;}
     const live=n==='call'||n==='lift'||n==='park';
     const fade=Math.min(smooth(0,.66,t),smooth(0,.81,len-t));
+    $('filmShade').style.opacity=live?4*fade*(1-fade):0;
     $('filmVeil').style.opacity=live?1-fade:1;
     $('filmText').style.opacity=fade;
     if(n==='credits'){
@@ -21766,7 +21814,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   // stairs have separate transforms. All fixed fittings are batched together.
   const hatch=new THREE.Group(),steps=new THREE.Group(),door=new THREE.Group();
   const cabinLamp=new THREE.PointLight(0xffb76a,0,5,2);
-  heli.add(hatch);hatch.visible=false;hatch.add(steps,door,cabinLamp);
+  heli.add(hatch);hatch.add(steps,door,cabinLamp);
   {
     const rubber=new THREE.MeshStandardMaterial({color:0x182224,roughness:.63});
     const yellow=new THREE.MeshStandardMaterial({color:0xf3a52e,roughness:.57});
@@ -21952,7 +22000,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const sign=z>=0?1:-1;
     heli.visible=true;
     heli.position.set(x,y+38*rise+68*f*f,z+sign*travel);
-    heli.rotation.set(-.12*Math.sin(f*Math.PI),sign<0?Math.PI*smooth(8.2,13,t):0,.065*Math.sin(f*Math.PI*2),'YXZ');
+    heli.rotation.set(-.12*Math.sin(f*Math.PI),sign<0?Math.PI*smooth(8.2,11.5,t):0,.065*Math.sin(f*Math.PI*2),'YXZ');
     spin(dt);
     const flying=smooth(7.9,11,t),night=skyU.uNightMix.value;
     const sin=Math.sin(heli.rotation.y),cos=Math.cos(heli.rotation.y);
@@ -21962,7 +22010,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     shot.light.distance=10+10*flying;
     const close=smooth(6.65,7.79,t);
     hatch.visible=true;
-    door.position.z=2.13+1.23*close;
+    door.position.z=3.36-1.23*(smooth(0,1.32,t)-close);
     cabinLamp.intensity=3.6*(1-close);
     steps.rotation.z=.58*smooth(6.56,6.97,t);
     steps.position.x=1.18-1.03*smooth(6.79,7.37,t);steps.visible=t<7.37;
@@ -22009,7 +22057,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   // the shoulders, bent elbows and trouser folds. All dimensions in metres.
   function parkHiker(world,cloth){
     const man=new THREE.Group(),coat=new THREE.Group(),head=new THREE.Group();
-    man.position.set(-1.61,0,1.21);man.rotation.y=2.84;world.add(man);
+    man.position.set(-1.61,0,1.21);man.rotation.y=1.57;world.add(man);
     man.add(coat);coat.add(head);head.position.set(0,1.638,.04);
     function fit(parent,mat,rows,wrinkle=0,side=1){
       const xyz=[],uv=[],index=[],n=32;
@@ -22039,13 +22087,22 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       [1.451,0,0,.161,.12],[1.483,0,.02,.076,.089]],.013);
     fit(coat,canvas,[[1.396,0,-.056,.141,.132],[1.44,0,-.049,.165,.152],[1.483,0,-.033,.153,.147],
       [1.51,0,-.019,.14,.146],[1.526,0,0,.11,.121],[1.474,0,.012,.084,.088]],.061);
+    const legs=[],arms=[];
+    function pivot(parent,name,y){
+      const joint=new THREE.Group(),part=new THREE.Group();
+      joint.name=name;joint.position.y=y;part.position.y=-y;
+      parent.add(joint);joint.add(part);return joint;
+    }
     for(const s of [-1,1]){
-      fit(man,boots,[[0,.14,.062,.076,.154],[.024,.14,.062,.08,.155],[.075,.14,.06,.076,.145],
+      const hip=pivot(man,'hip'+s,.81),leg=hip.children[0];
+      const shoulder=pivot(coat,'arm'+s,1.38);
+      legs.push(hip);arms.push(shoulder);
+      fit(leg,boots,[[0,.14,.062,.076,.154],[.024,.14,.062,.08,.155],[.075,.14,.06,.076,.145],
         [.118,.14,.007,.069,.102],[.18,.14,0,.064,.078]],0,s);
-      fit(man,jeans,[[.098,.14,0,.08,.094],[.14,.14,0,.083,.09],[.17,.14,0,.071,.083],[.2,.14,0,.081,.079],
+      fit(leg,jeans,[[.098,.14,0,.08,.094],[.14,.14,0,.083,.09],[.17,.14,0,.071,.083],[.2,.14,0,.081,.079],
         [.3,.13,0,.071,.08],[.45,.124,.017,.069,.08],[.49,.123,.021,.081,.084],[.521,.12,.014,.078,.094],
         [.56,.12,.014,.082,.091],[.77,.105,.003,.101,.125],[.83,.094,0,.1,.118]],.038,s);
-      fit(coat,canvas,[[.933,.16,.077,.052,.06],[.955,.19,.085,.063,.068],[.986,.219,.063,.072,.072],
+      fit(shoulder.children[0],canvas,[[.933,.16,.077,.052,.06],[.955,.19,.085,.063,.068],[.986,.219,.063,.072,.072],
         [1.04,.25,.012,.074,.087],[1.087,.26,-.033,.075,.085],[1.119,.267,-.056,.081,.088],
         [1.154,.258,-.049,.077,.086],[1.19,.255,-.04,.083,.086],[1.33,.218,-.013,.087,.099],
         [1.38,.203,0,.083,.091],[1.427,.185,0,.054,.065],[1.442,.17,.005,.019,.026]],.055,s);
@@ -22065,24 +22122,36 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       mesh(new THREE.TubeGeometry(line,22,r,5,false),mat,parent);
     }
     for(const s of [-1,1]){
-      seam(coat,yoke,.004,[[s*.106,1.42,-.111],[s*.189,1.35,-.079],[s*.207,1.21,-.103],[s*.235,1.12,-.134]]);
+      seam(arms[s<0?0:1].children[0],yoke,.004,[[s*.106,1.42,-.111],[s*.189,1.35,-.079],[s*.207,1.21,-.103],[s*.235,1.12,-.134]]);
       seam(coat,thread,.003,[[0,1.399,-.19],[s*.119,1.43,-.147],[s*.149,1.49,-.062],[s*.108,1.52,.027]]);
       seam(head,yoke,.002,[[0,.138,0],[s*.074,.116,-.059],[s*.091,.073,-.078],[s*.092,.01,-.086]]);
-      seam(man,jeans,.004,[[s*.208,.182,-.043],[s*.194,.34,-.026],[s*.192,.54,-.031],[s*.195,.79,-.055]]);
+      seam(legs[s<0?0:1].children[0],jeans,.004,[[s*.208,.182,-.043],[s*.194,.34,-.026],[s*.192,.54,-.031],[s*.195,.79,-.055]]);
     }
     seam(coat,thread,.003,[[0,1.398,-.19],[0,1.438,-.202],[0,1.486,-.177],[0,1.518,-.137]]);
-    for(const g of [head,coat,man])mergeStaticGroupByMaterial(g,new Set(g===coat?[head]:g===man?[coat]:[]));
-    return {man,turn(t){
-      const follow=smooth(4.9,10.3,t)-.42*smooth(11.2,15.7,t);
+    // Profile details become visible as the camera follows the herd.
+    fit(head,skin,[[-.064,0,.103,.018,.016],[-.05,0,.113,.017,.019],[-.008,0,.099,.01,.008]]);
+    for(const side of [-1,1]){
+      const eye=mesh(new THREE.SphereGeometry(.009,8,6),hair,head);
+      eye.position.set(.043*side,-.014,.108);
+    }
+    for(const leg of legs)mergeStaticGroupByMaterial(leg);
+    mergeStaticGroupByMaterial(head);
+    mergeStaticGroupByMaterial(coat,new Set([head,...arms]));
+    mergeStaticGroupByMaterial(man,new Set([coat,...legs]));
+    return {man,canvas,cap,jeans,turn(t){
+      const follow=smooth(1,6,t)-.64*smooth(10,15,t);
       coat.rotation.y=.14-.34*follow;
       coat.rotation.x=.024+Math.sin(t*1.84)*.004;
-      head.rotation.y=.39-.88*follow-.68*(1-smooth(2,5,t));
+      head.rotation.y=1.02-1.34*follow;
       head.rotation.x=.135-.194*smooth(2.8,6.1,t)+.14*smooth(11,13,t)-.14*smooth(14,16,t);
     }};
   }
   // The epilogue has its own lighting and actors, independent of weather,
   // combat, model visibility and any arrows still attached to the live actors.
-  function makePark(dog){
+  async function makePark(dog){
+    // Split CPU work while the curtain is opaque. The next shot's clock
+    // starts only after its actors and the first rendered frame are ready.
+    const yieldTask=()=>window.scheduler?.yield?.()??new Promise(requestAnimationFrame);
     const world=new THREE.Scene(),rand=seededRandom(4512),V=THREE.Vector3;
     const owned=new Set(),shared=new Set();
     function keep(m){owned.add(m);return m;}
@@ -22117,14 +22186,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const ground=(x,z)=>smooth(14,35,-z)*(2.2+1.82*Math.sin(x*.171-z*.095)+1.2*Math.sin(z*.29));
     const shade=(x,z)=>.49+.32*Math.sin(x*1.71+z*.94+.51*Math.sin(x*4+z*3))+.17*Math.cos(x*.63-z*1.32);
     const path=x=>2.67+.48*Math.sin(x*.89);
+    const lane=x=>7.4+.65*Math.sin(x*.29);
+    const verge=(x,z)=>Math.min(Math.abs(z-path(x)),Math.abs(z-lane(x))-.29);
     const col=new THREE.Color(),patch=new THREE.PlaneGeometry(140,86,280,172);
-    patch.rotateX(-Math.PI/2);patch.translate(0,0,-33);
+    patch.rotateX(-Math.PI/2);patch.translate(0,0,-19);
     const pos=patch.attributes.position,colors=[];
     for(let i=0;i<pos.count;i++){
       const x=pos.getX(i),z=pos.getZ(i);
       pos.setY(i,ground(x,z)-.008);
       patch.attributes.uv.setXY(i,x*.29,z*.29);
-      col.setHex(Math.abs(z-path(x))<.77+rand()*.22?0xf4c093:0xb2be75);
+      col.setHex(verge(x,z)<.77+rand()*.22?0xf4c093:0xb2be75);
       col.multiplyScalar(.42+.85*shade(x,z)+rand()*.24);colors.push(col.r,col.g,col.b);
     }
     const turf=cloth(0xffffff,'grass');turf.vertexColors=true;
@@ -22155,10 +22226,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const sunGap=Math.abs(x+.29*z)<4.3;
       tree(x,z,(.46+rand()*.99)*(sunGap?.37:1),rand()<.63);
     }
+    for(let i=0;i<42;i++){
+      const x=rand()*65-32;
+      tree(x,10+rand()*9,.53+rand()*.61,i%5===0);
+      if(i%2===0)tree(18+rand()*11,rand()*22-13,.69+rand()*.54);
+    }
     const fern=fernPatches[0],frond=fern&&leaves(fern.material.map);
     for(let i=0;i<320;i++){
       const x=rand()*38-19,z=i<170?-14-rand()*4:rand()*9-4.4;
-      if(Math.abs(x)<4.1&&z>-12||Math.abs(z-path(x))<.95)continue;
+      if(Math.abs(x)<4.1&&z>-12||verge(x,z)<.95)continue;
       const s=.33+rand()*.94;
       if(i%4&&fern)plant(fern.geometry,frond,x,ground(x,z)-.052,z,s,s,s,rand()*6.28,0xabc480);
       else plant(G.rock,M.stone,x,ground(x,z),z,s*.84,s*.32,s*.5,rand()*6.28);
@@ -22169,14 +22245,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       b.items.forEach(({matrix,color},i)=>{inst.setMatrixAt(i,matrix);inst.setColorAt(i,col.setHex(color));});
       inst.castShadow=b.cast;inst.receiveShadow=true;world.add(inst);
     }
+    await yieldTask();
     // Tufts lean together, with warmer tips and small groups of wildflowers.
     const bladePos=[],tint=[],idx=[];
     function vertex(x,y,z,k){
       bladePos.push(x,y,z);tint.push(col.r*k,col.g*k,col.b*k);
     }
     for(let i=0;i<22600;i++){
-      const x=rand()*34-17,z=rand()*19-14;
-      if(Math.abs(z-path(x))<.94+rand()*.24)continue;
+      const x=rand()*34-17,z=rand()*24-14;
+      if(verge(x,z)<.94+rand()*.24)continue;
       const L=shade(x,z),h=(.055+rand()**2*.174)*(.71+L*.56),lean=.12+Math.sin(x*.73+z*.52)*.3;
       col.setHex(rand()<.23?0xe6c16a:0x9aab44).multiplyScalar(.39+L*.82);
       for(let j=0;j<3;j++){
@@ -22209,6 +22286,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       `);
     };
     mesh(blades,grass,world,false);
+    await yieldTask();
     const area=new THREE.Group();world.add(area);
     function plank(m,x,y,z,w,h,d){
       const o=mesh(boxGeoWorldUV(w,h,d,1),m,area);o.position.set(x,y,z);return o;
@@ -22229,6 +22307,27 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       plank(timber,-3.23,.682+i*.118,1.695+i*.018,1.99,.104,.049).rotation.x=.15;
       for(const x of [-3.93,-2.53])plank(iron,x,.68+i*.118,1.78+i*.018,.021,.021,.031);
     }
+    // A lit promenade and apartments beyond the tree line.
+    const limestone=cloth(0xc5b499),brick=cloth(0x996753);
+    const glass=keep(new THREE.MeshStandardMaterial({color:0x506270,roughness:.28,metalness:.24}));
+    const amber=keep(new THREE.MeshStandardMaterial({color:0xffe3ae,emissive:0xffbc62,emissiveIntensity:1.35}));
+    for(let i=-5;i<=5;i++){
+      const x=i*7.6,z=20+rand()*3,h=3+Math.floor(rand()*5);
+      plank(i%2?brick:limestone,x,h*1.42,z,7.1,h*2.84,5);
+      plank(iron,x,h*2.84,z,7.3,.22,5.22);
+      for(let j=0;j<h;j++){
+        plank(limestone,x,j*2.84+.24,z-2.54,7.16,.17,.24);
+        for(let k=-1;k<=1;k++)plank(rand()<.24?amber:glass,x+2.18*k,1.59+j*2.84,z-2.54,1.54,1.49,.098);
+      }
+    }
+    for(let i=-3;i<=3;i++){
+      const x=i*6+1.36,z=lane(x)-1.49;
+      plank(iron,x,1.62,z,.083,3.24,.083);
+      plank(iron,x,.26,z,.166,.52,.166);
+      plank(iron,x,3.22,z+.29,.091,.083,.69);
+      plank(iron,x,3.16,z+.56,.34,.12,.63);
+      plank(amber,x,3.08,z+.56,.29,.06,.55);
+    }
     mergeStaticGroupByMaterial(area);
     const pollenGeo=new THREE.BufferGeometry(),specks=[];
     for(let j=0;j<450;j++)specks.push(rand()*26-13,rand()*4,rand()*17-13);
@@ -22242,6 +22341,30 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       s.rotation.x=-Math.PI/2;s.position.y=.024;
     }
     contact(hiker.man,1.32,1.24);
+    // Share the hiker's geometry, with independent poses and clothing.
+    const walkers=[[.96,-4.8,-.44,.94,0x496f89],[.96,-4.42,.44,1.04,0x833f38],
+      [-1.12,4.1,.12,.99,0x426056],[-.89,9.3,-.33,.9,0xb69257]].map(([speed,start,offset,size,color],i)=>{
+      const person=hiker.man.clone(),jacket=cloth(color,'char_jacket');
+      world.add(person);person.scale.setScalar(size);
+      const hat=cloth([0x624643,0xc2976a,0x293b46,0x7e4c37][i],'char_jacket');
+      const pants=cloth([0x444554,0x657581,0x88715d,0x43484a][i],'char_glove');
+      person.traverse(o=>{
+        if(o.material===hiker.canvas)o.material=jacket;
+        if(o.material===hiker.cap)o.material=hat;
+        if(o.material===hiker.jeans)o.material=pants;
+      });
+      const shoulders=[-1,1].map(s=>person.getObjectByName('arm'+s));
+      const hips=[-1,1].map(s=>person.getObjectByName('hip'+s));
+      return t=>{
+        const x=start+(t-14)*speed,phase=t*Math.abs(speed)*5.3/size+i*1.87;
+        const swing=Math.sin(phase);
+        person.position.set(x,-.028*size*swing*swing,lane(x)+offset);
+        person.rotation.y=Math.atan2(speed,speed*.1885*Math.cos(x*.29));
+        hips[0].rotation.x=.26*swing;hips[1].rotation.x=-hips[0].rotation.x;
+        shoulders[0].rotation.x=-.21*swing;shoulders[1].rotation.x=-shoulders[0].rotation.x;
+        person.children[0].rotation.y=.1*swing;
+      };
+    });
     // Smooth coincident vertices without welding their skin weights. The
     // original stag has no UVs, so project the coat in its bind pose.
     const pelts=new Map();
@@ -22315,14 +22438,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
       }};
     }
+    await yieldTask();
     const stag=animals.find(a=>a.kind==='deer'&&a.glb);
     const herd=stag?[0,1,2].map(i=>actor(stag,i)):[];
     const fang=dog?.glb?actor(dog,0):null;
     return {world,step(t,dt){
-      hiker.turn(t);breeze.value=t;
+      hiker.turn(t);for(const walk of walkers)walk(t);breeze.value=t;
       pollen.position.set(t*.094,.095*Math.sin(t*1.2),Math.cos(t*.6)*.23);
       for(let i=0;i<herd.length;i++){
-        const {g,stride}=herd[i],x=(t-7.5)*(4.08-i*.13)-i*2.42;
+        const {g,stride}=herd[i],x=(t-2.35)*(4.08-i*.13)-i*2.42;
         g.position.set(x,0,-7.3-1.58*i+.37*Math.sin(t*.92+i));g.rotation.y=Math.PI/2-.07*Math.cos(t*.92+i);
         stride(dt,[.95,1.01,.94][i]);
       }
@@ -22332,22 +22456,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         fang.g.rotation.y=1.43+.69*smooth(1.36,3.9,t)+2.08*smooth(3.82,5.36,t)+.95*smooth(5.98,6.63,t)-1.43*smooth(12.59,15.2,t);
         fang.stride(dt,.94*(1-smooth(3.31,4.3,t)+smooth(6,6.92,t)-smooth(10.12,10.96,t)));
       }
-      if(t<5.1){
-        const k=smooth(-.38,5.92,t),rack=smooth(.75,3.43,t);
-        frameView(-1.28+1.12*k,1.49-.33*k,6.69-1.1*k,fang?-.41+.62*k:-.51,1.02,-.87,39,
-          5.6-.91*k+(fang?1.42:3.8)*rack,.134,.012);
-      }else if(t<10.7){
-        const x=(t-7.96)*3.93,k=smooth(5.1,10.7,t);
-        frameView(x*.58-.67,.74+.32*k,-.48,x+.76-.69*k,1,-8.54,33+3*k,0,.208,.019);
-      }else if(t<14.5){
-        const u=smooth(10.7,14.5,t);
-        if(fang)frameView(-1.99+u*.61,1.36-.48*u,4.21-.39*u,-.91,.932,.36,37,3.62-.28*u,.168,.017);
-        else frameView(-2.37+.58*u,1.53+.08*u,3.42-.42*u,-1.13,1.37,-.28,32,2.53-.55*u,.16,.014);
-      }else{
-        const u=t-14.5;
-        frameView(-3.08-u*.14,1.45+u*.38,5.85+u*.86,.12,1.07,-3.21,43,5.62+u*.93,.222,.007);
-      }
-      $('filmLine').textContent=t>6&&t<10.68?'Once, I followed their tracks to survive.':t>14.8&&t<17.44?'Now I just watch them run.':'';
+      // Follow the crossing, then carry the same pan around to the trail.
+      const pan=smooth(4.1,13.7,t),drift=smooth(1,17,t),settle=smooth(12,18,t);
+      const x=-1.88+3.13*drift,z=-2.57-.77*pan-.6*settle;
+      const yaw=Math.atan2((t-2.35)*3.95-1.95-x,6.23)*(1-pan)+3.49*pan;
+      const y=1.04+.35*drift+.68*settle;
+      frameView(x,y,z,x+6*Math.sin(yaw),1.06+.11*pan,z-6*Math.cos(yaw),
+        41+6*pan,6.34-.99*pan+.84*settle,.29,.006);
+      $('filmLine').textContent=t>1.35&&t<5.83?'Once, I followed their tracks to survive.':t>13.1&&t<17.44?'Now I just watch them run.':'';
     },release(){
       world.traverse(o=>{
         if(o.geometry&&!shared.has(o.geometry))owned.add(o.geometry);
@@ -22401,14 +22517,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(flightKey!==S.flight){
       flightKey=S.flight;
-      const {x,z}=S.flight;
-      const n=Math.hypot(x,z)||1,u=x/n,v=z/n;
-      missionCurve=new THREE.CatmullRomCurve3([
-        new THREE.Vector3(585*u,191,585*v),new THREE.Vector3(501*u,162,501*v),
-        new THREE.Vector3(443*u,99,443*v),new THREE.Vector3(x+53*u,54,z+53*v),
-        new THREE.Vector3(x,40,z),new THREE.Vector3(x-27*u-v*18,36,z-27*v+u*18),
-        new THREE.Vector3(HELI.x+9,31,HELI.z-23),new THREE.Vector3(HELI.x,23,HELI.z-7),
-        new THREE.Vector3(HELI.x,19,HELI.z)]);
+      // A single bend across the basin, with the last handle aligned to +Z.
+      // Choose the open side of the valley and stay inside the mountain rim.
+      const {x,y,z}=HELI,side=S.flight.x<0?1:-1;
+      const startZ=Math.max(-325,z-212);
+      const startX=side*Math.sqrt(395**2-startZ**2);
+      missionCurve=new THREE.CubicBezierCurve3(
+        new THREE.Vector3(startX,136,startZ),
+        new THREE.Vector3(x+.54*(startX-x),74,startZ*.67+z*.33),
+        new THREE.Vector3(x,42,z-72),
+        new THREE.Vector3(x,y+19,z));
     }
     return missionCurve;
   }
@@ -22424,16 +22542,26 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const t=S.rescueT;
     heli.visible=!S.inBunker&&(S.heliDown||t>0&&t<=38);
     if(!heli.visible){Aud.rotor(0);return;}
+    hatch.visible=true;steps.visible=false;door.position.z=3.36;cabinLamp.intensity=0;
     if(t>10){
       const path=approach(),f=(38-t)/28;
-      const u=f+f*f*(1-f);
-      path.getPointAt(u,heli.position);
-      path.getTangentAt(u,ahead);
-      heli.position.y=Math.max(heli.position.y,heightAt(heli.position.x,heli.position.z)+12);
-      heli.rotation.set(-.086*Math.sin(Math.PI*u),Math.atan2(ahead.x,ahead.z),-.14*Math.sin(3*Math.PI*u),'YXZ');
+      // Arc-length easing brings speed to zero at hover. Use the analytic
+      // tangent even at rest, and bank into the turn according to yaw rate.
+      const u=f+f*f*(1-f),q=path.getUtoTmapping(u),r=1-q;
+      path.getPoint(q,heli.position);
+      const {v0:a,v1:b,v2:c,v3:d}=path;
+      ahead.set(r*r*(b.x-a.x)+2*r*q*(c.x-b.x),0,
+        r*r*(b.z-a.z)+2*r*q*(c.z-b.z)+q*q*(d.z-c.z));
+      const dx=2*(r*(c.x-2*b.x+a.x)+q*(b.x-2*c.x+a.x));
+      const dz=2*(r*(c.z-2*b.z+a.z)+q*(d.z-2*c.z+b.z));
+      const speed=path.getLength()*(1+2*f-3*f*f)/28;
+      const curvature=(ahead.z*dx-ahead.x*dz)/(3*ahead.length()**3);
+      const bank=-.26*Math.tanh(speed*speed*curvature/2.55);
+      heli.rotation.set(-.005*speed+.09*Math.sin(Math.PI*smooth(.69,1,f)),
+        Math.atan2(ahead.x,ahead.z),bank,'YXZ');
     }else{
       const v=smooth(0,10,Math.max(0,t));
-      heli.position.set(HELI.x,HELI.y+(19-HELI.y)*v,HELI.z);
+      heli.position.set(HELI.x,HELI.y+19*v,HELI.z);
       heli.rotation.set(0,0,0);
     }
     spin(dt);
@@ -22469,7 +22597,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Bucla de joc ---- */
   function update(dt,realDt=dt){
-    if(shot){filmFrame(dt,false);return;}
+    if(shot){if(!switching)filmFrame(dt,false);return;}
     S.stats.played=(S.stats.played||0)+Math.max(0,realDt);
     if(S.deathPending)return;if(S.hp<=0&&!ended&&!godMode){loseLife();return;}
     elapsed+=dt;trailBudget=3;
@@ -25136,6 +25264,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   });
   function frame(now){
     if(_docHidden){last=now;requestAnimationFrame(frame);return}
+    if(switching){last=now;requestAnimationFrame(frame);return;}
+    if(returning&&!running)revealGame();
     if(shot){
       const delta=Math.max(0,Math.min(.125,(now-last)*.001));last=now;simNow+=delta*1000;
       filmFrame(delta);requestAnimationFrame(frame);return;
@@ -25177,6 +25307,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       renderer.shadowMap.needsUpdate=true;
     }
     renderFrame();
+    if(returning)revealGame();
     if(isSoftwareGL) setTimeout(()=>requestAnimationFrame(frame), 24);
     else requestAnimationFrame(frame);
   }
