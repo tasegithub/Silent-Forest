@@ -7092,7 +7092,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   const rtRimLight = new THREE.DirectionalLight(0xffe4be, 0);
   scene.add(rtRimLight); scene.add(rtRimLight.target);
   const rtForestMeshes = [],fernPatches=[],fernReach={value:104};
-  let terrainMatRef = null, waterMatRef = null, resourcesRef = null;
+  let terrainMatRef = null, waterMatRef = null, resourcesRef = null, rockInstances=null;
   const fireLight = new THREE.PointLight(0xff7d27, 0, 28, 2.0);
   fireLight.castShadow = false;
   fireLight.shadow.mapSize.set(1024, 1024);
@@ -7330,8 +7330,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         return min(.5,1.-exp(-total*haze));
       }
 
-      vec3 acesTone(vec3 x){
-        x = max(x * uExposure * (texture2D(eyeMap,vec2(.5)).r*2.), vec3(0.0));
+      vec3 acesTone(vec3 x,float eyeScale){
+        x = max(x * uExposure * eyeScale, vec3(0.0));
         return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
       }
       float ditherHash(vec2 p){
@@ -7372,18 +7372,19 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           rawC += uSunCol * min(shafts * 0.16, vec3(0.42)) * uSunShaft * (0.45 + 0.55 * edgeMask);
         }
         /* HDR-safe ACES Filmic tone mapping fused with zero-halo AMD FidelityFX CAS */
-        vec3 c = acesTone(rawC);
+        float eyeScale=texture2D(eyeMap,vec2(.5)).r*2.;
+        vec3 c = acesTone(rawC,eyeScale);
         float slope=ao*(1.-fog);
         vec3 bias=rawC-srcCenter*slope;
         if(uSharpness > 0.001){
-          vec3 n = acesTone(texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb*slope+bias);
-          vec3 s = acesTone(texture2D(tDiffuse, vUv - vec2(0.0, uTexel.y)).rgb*slope+bias);
-          vec3 e = acesTone(texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.0)).rgb*slope+bias);
-          vec3 w = acesTone(texture2D(tDiffuse, vUv - vec2(uTexel.x, 0.0)).rgb*slope+bias);
-          float edge=max(length(n-s),length(e-w));
+          vec3 n = acesTone(texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb*slope+bias,eyeScale);
+          vec3 s = acesTone(texture2D(tDiffuse, vUv - vec2(0.0, uTexel.y)).rgb*slope+bias,eyeScale);
+          vec3 e = acesTone(texture2D(tDiffuse, vUv + vec2(uTexel.x, 0.0)).rgb*slope+bias,eyeScale);
+          vec3 w = acesTone(texture2D(tDiffuse, vUv - vec2(uTexel.x, 0.0)).rgb*slope+bias,eyeScale);
+          float ns=length(n-s),ew=length(e-w),edge=max(ns,ew);
           if(tier<2.5||mobileAA>.5){
-            vec3 pair=length(n-s)<length(e-w)?n+s:e+w;
-            float smoothDir=1.-smoothstep(.25,.85,min(length(n-s),length(e-w))/max(.001,edge));
+            vec3 pair=ns<ew?n+s:e+w;
+            float smoothDir=1.-smoothstep(.25,.85,min(ns,ew)/max(.001,edge));
             float aa=(tier>2.5?.16:.24)*smoothDir;
             c=mix(c,pair*.5,aa*smoothstep(.18,.82,edge));
           }
@@ -7528,16 +7529,25 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     const usePost = composerActive && composer && (GFX_PRESETS[settings.gfx]||GFX_PRESETS.medium).postFX !== false;
     skyU.uPostOn.value = usePost ? 1.0 : 0.0;
     waterU.uPostOn.value = usePost ? 1.0 : 0.0;
-    if(cullGround)cullGround();
-    const reflected=reflectLake();
-    scheduleSunShadow(reflected);
-    if (usePost) {
-      if(smaaPass)smaaPass.enabled=GFX_PRESETS[settings.gfx].tier===3;
-      composer.render();
-    } else {
-      renderer.render(scene, camera);
-      window._sceneDrawCalls=renderer.info.render.calls;window._sceneTriangles=renderer.info.render.triangles;
-    }
+    // Main camera and mirror share a simulation step. Update bones, lights
+    // and world transforms once for both views, including during cutscenes.
+    const auto=scene.matrixWorldAutoUpdate;
+    if(auto)scene.updateMatrixWorld();
+    scene.matrixWorldAutoUpdate=false;
+    try{
+      if(cullGround)cullGround();
+      const reflected=reflectLake();
+      scheduleSunShadow(reflected);
+      forestBatches.prepareView(camera);
+      forestBatches.prepareShadows();
+      if(usePost){
+        if(smaaPass)smaaPass.enabled=GFX_PRESETS[settings.gfx].tier===3;
+        composer.render();
+      }else{
+        renderer.render(scene, camera);
+        window._sceneDrawCalls=renderer.info.render.calls;window._sceneTriangles=renderer.info.render.triangles;
+      }
+    }finally{scene.matrixWorldAutoUpdate=auto;}
   }
   initPostFX();
 
@@ -8510,6 +8520,125 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     }
   }
 
+  // Keep the original chunk matrices and indices for chopping, regrowth and LOD.
+  // Only the compact, per-geometry draws enter the render lists.
+  function makeForestBatches(){
+    const groups=new Map(), chunks=[], visible=[];
+    const view=new THREE.Frustum(), vp=new THREE.Matrix4(), matrix=new THREE.Matrix4();
+    const bound=new THREE.Sphere();
+    let nextId=1;
+    const sources=rtForestMeshes.concat(fernPatches);
+    if(rockInstances)sources.push(rockInstances);
+    for(const source of sources){
+      scene.remove(source);
+      if(!source.boundingSphere)source.computeBoundingSphere();
+      for(const geo of [source.geometry,source.geometry.userData.far]){
+        if(!geo)continue;
+        if(!geo.boundingSphere)geo.computeBoundingSphere();
+        if(!groups.has(geo)){
+          const material=geo===distantPine?pineLOD:geo===distantOak?oakLOD:source.material;
+          groups.set(geo,{geo,material,depth:source.customDepthMaterial,fern:fernPatches.includes(source),capacity:0});
+        }
+        groups.get(geo).capacity+=source.count;
+      }
+      chunks.push({source,base:0,version:-1,geo:null,bounds:new Float32Array(source.count*4)});
+    }
+    // Shadow cameras also see layer 0 (player, animals, structures, etc.).
+    // A separate layer keeps off-screen trees casting onto visible terrain.
+    sun.shadow.camera.layers.enable(1);
+    moon.shadow.camera.layers.enable(1);
+    function batch(group,shadow){
+      const mesh=new THREE.InstancedMesh(group.geo,group.material,group.capacity);
+      mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      mesh.frustumCulled=false;mesh.castShadow=shadow;mesh.receiveShadow=!shadow;
+      mesh.customDepthMaterial=group.depth;
+      if(shadow)mesh.layers.set(1);
+      mesh.visible=false;mesh.count=0;
+      scene.add(mesh);lockBatch(mesh);
+      return {mesh,ids:new Uint32Array(group.capacity),dirty:false};
+    }
+    for(const g of groups.values()){
+      g.view=batch(g,false);
+      if(!g.fern)g.shadow=batch(g,true);
+    }
+    function refreshBounds(c){
+      const m=c.source;
+      c.geo=m.geometry;c.version=m.instanceMatrix.version;
+      // Invalidate packed copies in both views even when a tree stays in its slot.
+      c.base=nextId;nextId+=m.count;
+      for(let i=0;i<m.count;i++){
+        m.getMatrixAt(i,matrix);
+        bound.copy(c.geo.boundingSphere);
+        // Maximum displacement of the wind shader, before instance scale.
+        if(m.material!==M.trunk&&m!==rockInstances)bound.radius+=1;
+        bound.applyMatrix4(matrix);
+        bound.center.toArray(c.bounds,i*4);c.bounds[i*4+3]=bound.radius;
+      }
+    }
+    function pack(frustum,shadow,eye){
+      const reach2=(fernReach.value+1)**2;
+      for(const g of groups.values()){
+        const b=shadow?g.shadow:g.view;
+        if(!b)continue;
+        b.mesh.count=0;b.dirty=false;
+      }
+      visible.length=0;
+      for(const c of chunks){
+        const m=c.source;
+        if(S.inBunker||!m.visible||(shadow&&!m.castShadow)||!frustum.intersectsSphere(m.boundingSphere))continue;
+        if(!shadow)c.z=bound.center.copy(m.boundingSphere.center).applyMatrix4(vp).z;
+        visible.push(c);
+      }
+      // Preserve front-to-back drawing within each material, including depth ties.
+      if(!shadow)visible.sort((a,b)=>a.z-b.z);
+      for(const c of visible){
+        const m=c.source;
+        if(c.geo!==m.geometry||c.version!==m.instanceMatrix.version)refreshBounds(c);
+        const g=groups.get(c.geo), b=shadow?g.shadow:g.view;
+        const src=m.instanceMatrix.array,dst=b.mesh.instanceMatrix.array;
+        for(let i=0;i<m.count;i++){
+          bound.radius=c.bounds[i*4+3];
+          if(!bound.radius)continue;
+          bound.center.fromArray(c.bounds,i*4);
+          if(!frustum.intersectsSphere(bound))continue;
+          if(g.fern&&bound.center.distanceToSquared(eye)>reach2)continue;
+          const j=b.mesh.count++;
+          if(b.ids[j]===c.base+i)continue;
+          b.ids[j]=c.base+i;b.dirty=true;
+          for(let k=0;k<16;k++)dst[j*16+k]=src[i*16+k];
+        }
+      }
+      for(const g of groups.values()){
+        const b=shadow?g.shadow:g.view;
+        if(!b)continue;
+        const m=b.mesh;
+        m.visible=m.count>0;
+        if(!b.dirty)continue;
+        m.instanceMatrix.clearUpdateRanges();
+        m.instanceMatrix.addUpdateRange(0,m.count*16);
+        m.instanceMatrix.needsUpdate=true;
+      }
+    }
+    return {
+      prepareView(cam,crop){
+        vp.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse);
+        view.setFromProjectionMatrix(crop||vp);
+        pack(view,false,cam.position);
+      },
+      prepareShadows(){
+        const sm=renderer.shadowMap;
+        if(!sm.enabled||(!sm.autoUpdate&&!sm.needsUpdate))return;
+        const light=sun.castShadow?sun:moon;
+        if(!light.visible||!light.castShadow)return;
+        // Three updates projection when allocating a shadow map. Match it
+        // before culling so the very first moonlit frame uses the full map.
+        if(!light.shadow.map)light.shadow.camera.updateProjectionMatrix();
+        light.shadow.updateMatrices(light,camera);
+        pack(light.shadow.getFrustum(),true);
+      }
+    };
+  }
+
   function mesh(geo, mat, parent=scene, shadows=true){
     const o = new THREE.Mesh(geo, mat);
     o.castShadow = shadows; o.receiveShadow = shadows;
@@ -8610,9 +8739,14 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           vec3 g=mix(mix(gMac,gMid,0.66), gHi, mix(.35+.18*uRT,.91+.047*uRT,nearSharp));
           vec3 w=vSplat/(vSplat.x+vSplat.y+vSplat.z+1e-4);
           float cliffRock=smoothstep(0.84, 0.54, wn.y);
-          float warp=mFbm3(vWPos.xz*0.032+vec2(vWPos.y*0.045,-vWPos.y*0.03));
-          float mtnRock=smoothstep(9.5, 19.0, vAlt + (warp-0.5)*5.0);
-          float rockW=clamp(max(w.y, max(cliffRock*0.95, mtnRock*0.96)), 0.0, 1.0);
+          float rockW=max(w.y,cliffRock*.95);
+          // Below 7 m even maximum warp cannot reach the 9.5 m rock band.
+          float warp=.5;
+          if(vAlt>7. || rockW>.008 || uWinter>.01){
+            warp=mFbm3(vWPos.xz*0.032+vec2(vWPos.y*0.045,-vWPos.y*0.03));
+            float mtnRock=smoothstep(9.5, 19.0, vAlt + (warp-0.5)*5.0);
+            rockW=max(rockW,mtnRock*.96);
+          }
           _rockMaskGlobal=rockW;
           /* Stâncă alpină organică evaluată doar unde există mască de stâncă/altitudine/iarnă */
           float rel=0.5, detail=0.5, crevice=1.0;
@@ -8643,8 +8777,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
             mudWet=clamp(smoothstep(1.05+(mudEdgeN-0.5)*0.38, 0.02, vAlt)*(1.0-rockW*0.85)*(1.0-uWinter*0.72), 0.0, 1.0);
           }
           vec3 m=g;
+          vec3 mHi=texture2D(tM,uvHi*0.92).rgb;
           if(w.z>0.008 || mudMask>0.008){
-            vec3 mHi=texture2D(tM,uvHi*0.92).rgb;
             vec3 mMid=texture2D(tM,uvMid*0.90).rgb;
             vec3 mMac=texture2D(tM,uvMac).rgb;
             m=mix(mix(mMac,mMid,0.68), mHi, mix(0.30, 0.74, nearSharp));
@@ -8667,7 +8801,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           _mudPuddleGlobal=mudPuddle;
           float soilMix=smoothstep(.43,.74,mFbm3(vWUv*.255)+.028*vShade);
           vec3 lowBase=mix(g,m,clamp(w.z/(w.x+w.z+1e-4),0.,1.));
-          lowBase=mix(lowBase,texture2D(tM,uvHi*.92).rgb,.68*soilMix);
+          lowBase=mix(lowBase,mHi,.68*soilMix);
           _mudMaskGlobal=max(_mudMaskGlobal,.55*soilMix);
           lowBase=mix(lowBase, richMud, mudMask*0.92);
           vec3 base=mix(lowBase, r, rockW);
@@ -8682,10 +8816,12 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           float fieldMask=(1.-max(rockW,max(uWinter,mudMask)))*(1.-soilMix*.93);
           base*=mix(vec3(1.),vec3(.76,.88,.74),fieldMask);
           // Stable grass variation on slopes beyond the last silhouettes.
-          float tuft=mNoise(vWUv*1.48+2.7*orgVar);
-          float clover=smoothstep(.19,.82,tuft*.66+mNoise(vWUv*.49)*.52);
-          base*=mix(vec3(1.),mix(vec3(.56,.66,.46),vec3(1.07,1.045,.98),clover),
-                    fieldMask*smoothstep(3.,23.,camDistT)*(1.-smoothstep(88.,175.,camDistT)));
+          if(fieldMask>0. && camDistT>3. && camDistT<175.){
+            float tuft=mNoise(vWUv*1.48+2.7*orgVar);
+            float clover=smoothstep(.19,.82,tuft*.66+mNoise(vWUv*.49)*.52);
+            base*=mix(vec3(1.),mix(vec3(.56,.66,.46),vec3(1.07,1.045,.98),clover),
+                      fieldMask*smoothstep(3.,23.,camDistT)*(1.-smoothstep(88.,175.,camDistT)));
+          }
           base*=mix(orgVar, 1.0, rockW*0.65);
           if(nearSharp>0.01){
             float microG=mNoise(vWUv*8.5)*0.58 + mNoise(vWUv*22.0)*0.42;
@@ -8709,7 +8845,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
             if(uCaustTexOn>0.5){
               vec2 cA=vWUv*0.11+vec2(uTime*0.022,-uTime*0.016);
               vec2 cB=vWUv*0.14+vec2(-uTime*0.018,uTime*0.021);
-              caust=min(texture2D(tCaustics,cA).r, texture2D(tCaustics,cB).r)*1.6+texture2D(tCaustics,cA).r*0.22;
+              float a=texture2D(tCaustics,cA).r;
+              caust=min(a,texture2D(tCaustics,cB).r)*1.6+a*0.22;
             } else {
               vec2 cUv=vWUv*0.85;
               float cw1=sin(cUv.x*1.7+uTime*1.35+sin(cUv.y*1.3-uTime*0.9));
@@ -8726,11 +8863,19 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         #include <normal_fragment_maps>
         if(uTexOn>.5){
           vec2 uv=vWUv*.225;
-          vec3 nn=mix(texture2D(tGN,uv).rgb,texture2D(tMN,uv*.92).rgb,_mudMaskGlobal);
-          nn=mix(nn,texture2D(tRN,uv*.58).rgb,_rockMaskGlobal);
-          nn=mix(nn,texture2D(tSN,uv*.58).rgb,uWinter);
-          vec2 nd=(nn.rg*2.-1.)*(1.-smoothstep(12.,57.,distance(vWPos,cameraPosition)));
-          normal=normalize(normal+mat3(viewMatrix)*vec3(nd.x,0.,nd.y)*mix(.68,.81,uRT));
+          // Gradients outside divergent branches keep the original mip filtering.
+          vec2 mudUV=uv*.92,stoneUV=uv*.58;
+          vec2 gx=dFdx(uv),gy=dFdy(uv),mx=dFdx(mudUV),my=dFdy(mudUV);
+          vec2 sx=dFdx(stoneUV),sy=dFdy(stoneUV);
+          float strength=1.-smoothstep(12.,57.,distance(vWPos,cameraPosition));
+          if(strength>0.){
+            vec2 nn=textureGrad(tGN,uv,gx,gy).rg;
+            if(_mudMaskGlobal>0.)nn=mix(nn,textureGrad(tMN,mudUV,mx,my).rg,_mudMaskGlobal);
+            if(_rockMaskGlobal>0.)nn=mix(nn,textureGrad(tRN,stoneUV,sx,sy).rg,_rockMaskGlobal);
+            if(uWinter>0.)nn=mix(nn,textureGrad(tSN,stoneUV,sx,sy).rg,uWinter);
+            vec2 nd=(nn*2.-1.)*strength;
+            normal=normalize(normal+mat3(viewMatrix)*vec3(nd.x,0.,nd.y)*mix(.68,.81,uRT));
+          }else normal=normalize(normal);
           }`)
       .replace("#include <roughnessmap_fragment>",`
         #include <roughnessmap_fragment>
@@ -8783,7 +8928,10 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       }
       patch.setIndex(new THREE.BufferAttribute(indices,1));
       patch.boundingBox=bbox;patch.boundingSphere=bbox.getBoundingSphere(new THREE.Sphere());
-      mesh(patch,terrainMat,terrain,false).receiveShadow=true;
+      const tile=mesh(patch,terrainMat,terrain,false);
+      tile.receiveShadow=true;
+      // Terrain vertices and patch bounds are already in world space.
+      tile.intersectsFrustum=frustum=>frustum.intersectsBox(bbox);
     }
   }
 
@@ -9083,9 +9231,14 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   const reflectionCamera=new THREE.PerspectiveCamera(),mirrorMat=new THREE.Matrix4(),rv=new THREE.Vector3(),ra=new THREE.Vector3(),mirFrustum=new THREE.Frustum(),mirrorPlane=new THREE.Plane(),mirrorClip=new THREE.Vector4(),mirrorQ=new THREE.Vector4(),lastMirrorRot=new THREE.Quaternion(),lastMirrorPos=new THREE.Vector3();
   const wetBounds=Array.from(waterTiles.values());
   let hadWater=false,farWater=false,mirrorStamp=-1,mirrorSun=0,mirrorLamp=false,mirrorFov=0;
-  function waterClose(box){
-    const p=camera.position;
-    return box.distanceToPoint(p)<30&&waterVisible(box);
+  function waterClose(){
+    // A 10 m tile owns triangles extending at most one 5 m cell past its edge.
+    const p=camera.position,tx=Math.floor(p.x/10),tz=Math.floor(p.z/10);
+    for(let x=tx-4;x<=tx+4;x++)for(let z=tz-4;z<=tz+4;z++){
+      const box=waterTiles.get(x*512+z);
+      if(box&&box.distanceToPoint(p)<30&&waterVisible(box))return true;
+    }
+    return false;
   }
   let mirrorRT=null,mirrorTick=0;
 
@@ -9118,11 +9271,40 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     return waterOccluded;
   }
 
+  // Bound every lookup the water shader can make, even while the projected
+  // texture is reused. Include wave height, normal distortion and bilinear taps.
+  const mirrorTiles=wetBounds.map(box=>({
+    center:box.getCenter(new THREE.Vector3()),half:box.getSize(new THREE.Vector3()).multiplyScalar(.5)
+  }));
+  const mirrorCrop=new THREE.Matrix4(), mirrorCullVP=new THREE.Matrix4();
+  function limitMirror(w,h){
+    const vp=waterU.uMirrorVP.value, e=vp.elements;
+    let left=1,right=-1,bottom=1,top=-1;
+    for(const {center:p,half:r} of mirrorTiles){
+      const x=e[0]*p.x+e[4]*p.y+e[8]*p.z+e[12], rx=Math.abs(e[0])*r.x+Math.abs(e[4])*r.y+Math.abs(e[8])*r.z;
+      const y=e[1]*p.x+e[5]*p.y+e[9]*p.z+e[13], ry=Math.abs(e[1])*r.x+Math.abs(e[5])*r.y+Math.abs(e[9])*r.z;
+      const z=e[3]*p.x+e[7]*p.y+e[11]*p.z+e[15], rz=Math.abs(e[3])*r.x+Math.abs(e[7])*r.y+Math.abs(e[11])*r.z;
+      const near=Math.max(.01,z-rz),far=Math.max(.01,z+rz);
+      if(Math.abs(x)-rx>1.06*far||Math.abs(y)-ry>1.06*far)continue;
+      left=Math.min(left,(x-rx)/(x<rx?near:far));
+      right=Math.max(right,(x+rx)/(x>-rx?near:far));
+      bottom=Math.min(bottom,(y-ry)/(y<ry?near:far));
+      top=Math.max(top,(y+ry)/(y>-ry?near:far));
+    }
+    const x=Math.max(0,Math.floor((left*.5+.47)*w)-2),y=Math.max(0,Math.floor((bottom*.5+.47)*h)-2);
+    const width=Math.min(w,Math.ceil((right*.5+.53)*w)+2)-x,height=Math.min(h,Math.ceil((top*.5+.53)*h)+2)-y;
+    if(width<=0||height<=0){mirrorRT.scissorTest=false;return vp;}
+    mirrorRT.scissorTest=true;
+    mirrorRT.scissor.set(x,y,width,height);
+    // Tighten CPU culling only. Keep the original projection and texel grid.
+    mirrorCrop.makeScale(w/width,h/height,1).setPosition((w-2*x)/width-1,(h-2*y)/height-1,0);
+    return mirrorCullVP.multiplyMatrices(mirrorCrop,vp);
+  }
+
   function reflectLake(){
     const tier=GFX_PRESETS[settings.gfx].tier;
     const previous=hadWater;hadWater=false;waterU.uReflect.value=0;lake.visible=!S.inBunker;
     if(S.inBunker||S.underwater||camera.position.y<.12)return false;
-    camera.updateMatrixWorld();
     mirFrustum.setFromProjectionMatrix(mirrorMat.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     if(!wetBounds.some(waterVisible)){lake.visible=false;return false;}
     hadWater=true;
@@ -9130,7 +9312,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     waterU.uReflect.value=1;
     const moved=camera.position.distanceToSquared(lastMirrorPos),rot=Math.abs(camera.quaternion.dot(lastMirrorRot));
     const occluded=lastWaterHidden();
-    farWater=!wetBounds.some(waterClose);
+    farWater=!waterClose();
     const time=waterU.uTime.value;
     const reusable=previous && mirrorRT && mirrorRT.width===w && mirrorRT.height===h &&
       Math.abs(mirrorFov-camera.fov)<.5 && mirrorLamp===!!S.flashOn && time>=mirrorStamp &&
@@ -9162,6 +9344,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     const prev=renderer.getRenderTarget(),auto=renderer.shadowMap.autoUpdate,dirty=renderer.shadowMap.needsUpdate,vis=lake.visible;
     try{
       lake.visible=false;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=false;
+      forestBatches.prepareView(cam,limitMirror(w,h));
       renderer.setRenderTarget(mirrorRT);renderer.render(scene,cam);waterU.tMirror.value=mirrorRT.texture;
     }finally{lake.visible=vis;renderer.setRenderTarget(prev);renderer.shadowMap.autoUpdate=auto;renderer.shadowMap.needsUpdate=dirty}
     return true;
@@ -11572,6 +11755,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
     // Distant meadow. Anchor each tuft to the same two points on the terrain
     // across camera turns. A soft mipmapped silhouette keeps fine stems subpixel.
+    let packMeadow;
     function distantMeadow(){
       const c=document.createElement('canvas');c.width=256;c.height=128;
       const ctx=c.getContext('2d'),rand=seededRandom(7728);
@@ -11616,6 +11800,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           .replace('#include <color_fragment>',`#include <color_fragment>
              diffuseColor.rgb=mix(vec3(.074,.089,.023),vec3(.224,.214,.075),vField.y)*(.64+.99*vMapUv.y);
              diffuseColor.a*=vField.x;
+             if(diffuseColor.a<=0.)discard;
           `)
           .replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal=normalize(vNormal);');
       };
@@ -11625,8 +11810,43 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const capacity=lowMobile?96:(coarse?152:176);
       const roots=new THREE.InstancedBufferAttribute(new Float32Array(4*capacity*capacity),4).setUsage(THREE.DynamicDrawUsage);
       const axes=new THREE.InstancedBufferAttribute(new Float32Array(4*capacity*capacity),4).setUsage(THREE.DynamicDrawUsage);
-      geo.setAttribute('meadowRoot',roots);geo.setAttribute('meadowAxis',axes);
-      let lastX=1e6,lastZ=1e6,n=0;
+      const packedRoots=roots.clone(),packedAxes=axes.clone();
+      geo.setAttribute('meadowRoot',packedRoots);geo.setAttribute('meadowAxis',packedAxes);
+      let lastX=1e6,lastZ=1e6,n=0,dirty=true;
+      const eye=new THREE.Vector3(),look=new THREE.Quaternion();
+      let fov=0,aspect=0,anchorX=0,anchorZ=0;
+      packMeadow=(changed,px,pz)=>{
+        field.visible=!S.inBunker;
+        if(!field.visible||(!dirty&&!changed))return;
+        if(!dirty&&fov===camera.fov&&aspect===camera.aspect&&eye.distanceToSquared(camera.position)<.36&&
+          Math.abs(look.dot(camera.quaternion))>.9998&&(px-anchorX)**2+(pz-anchorZ)**2<1)return;
+        dirty=false;
+        fov=camera.fov;aspect=camera.aspect;anchorX=px;anchorZ=pz;
+        eye.copy(camera.position);look.copy(camera.quaternion);
+        // Preserve transparent draw order. Pad for the blade, wind and camera
+        // motion between updates, including the reflected view across y=0.
+        const r=roots.array,a=axes.array,limit=(far.value+2)**2;
+        tuft.radius=8.5+.065*Math.abs(eye.y);
+        let count=0;
+        for(let i=0;i<n*n*4;i+=4){
+          if(!r[i+3])continue;
+          const x=r[i],y=r[i+1],z=r[i+2];
+          const d2=(x-px)**2+(z-pz)**2;
+          if(d2>limit||d2<16)continue;
+          tuft.center.set(x,y,z);
+          if(!grassFrustum.intersectsSphere(tuft)){
+            tuft.center.y=-y;
+            if(!grassFrustum.intersectsSphere(tuft))continue;
+          }
+          packedRoots.setXYZW(count,x,y,z,r[i+3]);
+          packedAxes.setXYZW(count,a[i],a[i+1],a[i+2],a[i+3]);
+          count++;
+        }
+        geo.instanceCount=count;
+        if(count)for(const attr of [packedRoots,packedAxes]){
+          attr.clearUpdateRanges();attr.addUpdateRange(0,count*4);attr.needsUpdate=true;
+        }
+      };
       function place(ix,iz){
         const i=((iz%n+n)%n)*n+(ix%n+n)%n;
         const r=_h2(ix+51,iz+74),q=_h2(ix+73,iz-91),t=_h2(ix-11,iz+76);
@@ -11648,12 +11868,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const side=capacity-8*[5,3,1,0][tier];
         const x=4*Math.round(px/(4*step))-side/2,z=4*Math.round(pz/(4*step))-side/2;
         if(x===lastX&&z===lastZ&&n===side)return;
-        if(n!==side){lastX=lastZ=1e6;n=side;far.value=(n/2-4)*step;geo.instanceCount=n*n;}
+        if(n!==side){lastX=lastZ=1e6;n=side;far.value=(n/2-4)*step;}
         for(let i=x;i<x+n;i++)if(i<lastX||i>=lastX+n)for(let j=z;j<z+n;j++)place(i,j);
         for(let j=z;j<z+n;j++)if(j<lastZ||j>=lastZ+n)
           for(let i=Math.max(x,lastX),end=Math.min(x+n,lastX+n);i<end;i++)place(i,j);
         lastX=x;lastZ=z;
-        roots.needsUpdate=axes.needsUpdate=true;
+        dirty=true;
       };
     }
     const updateDistantMeadow=distantMeadow();
@@ -11742,14 +11962,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const extraBatches=[];
     addGroundBatch=mesh=>extraBatches.push(grassBatch(mesh,true));
     cullGround=()=>{
-      if(S.inBunker)return;
+      if(S.inBunker){packMeadow(false,0,0);return;}
       const p=camera.position,rot=camera.quaternion,px=grassU.uPlayerPos.value.x,pz=grassU.uPlayerPos.value.z;
       const changed=prevFov!==camera.fov||prevAspect!==camera.aspect||p.distanceToSquared(lastPos)>.09||Math.abs(rot.dot(lastRot))<.99994||(px-prevX)**2+(pz-prevZ)**2>.35;
       if(changed){
         lastPos.copy(p);lastRot.copy(rot);prevFov=camera.fov;prevAspect=camera.aspect;prevX=px;prevZ=pz;
-        camera.updateMatrixWorld();
         grassFrustum.setFromProjectionMatrix(cullMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
       }
+      packMeadow(changed,px,pz);
       packBlades(changed,px,pz);packClumps(changed,px,pz);
       for(const pack of extraBatches)pack(changed,px,pz);
     };
@@ -13062,7 +13282,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         rkInst.setMatrixAt(i,_resDummy.matrix);
         r.instPool={kind:"rock", mesh:rkInst, idx:i, y:sp.y, rotY:sp.rotY, sx:sp.sx, sy:sp.sy, sz:sp.sz};
       }
-      rkInst.instanceMatrix.needsUpdate=true; scene.add(rkInst);
+      rkInst.instanceMatrix.needsUpdate=true; rockInstances=rkInst;
     }
     /* Bushes + merged 11-berry cluster */
     if(bushList.length){
@@ -13447,7 +13667,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function updateActorMatrices(force){
     if(this.visible)THREE.Group.prototype.updateMatrixWorld.call(this,force);
   }
-  for(const list of [animals,savages])for(const e of list)e.group.updateMatrixWorld=updateActorMatrices;
+  for(const list of [animals,savages,CITADEL.workers])for(const e of list)e.group.updateMatrixWorld=updateActorMatrices;
   function updateRiggedAnim(ent, dt, spd, isDead, cinematic=false){
     if(!ent||!ent.mixer||!ent.glbActs) return;
     if(ent.role==="bunkerBoss"){
@@ -18505,7 +18725,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       injury.style.opacity=Math.min(1,k*(.68+.41*wave)+k*k*.29);
       injury.style.setProperty('--iris',Math.max(1,62-53*k*k-5*wave)+'%');
     }else if(injured){injury.style.opacity=0;injured=false;beatPhase=0;}
-    drawBearing();camera.updateMatrixWorld();
+    drawBearing();camera.updateWorldMatrix(true,false);
     let count=0;
     function show(e,x,z){
       if(!(e.tame?e.alive:inCombat(e))||!e.group.visible||(x-S.px)**2+(z-S.pz)**2>48*48)return;
@@ -25876,6 +26096,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     else if(bMenu){ togglePanel("settings"); }
   }
 
+  const forestBatches=makeForestBatches();
+
   /* Preîncărcare completă (texturi PBR, modele 3D inamici/animale/jucător, compilare shadere GPU) în ecranul de încărcare */
   (async function finishPreloadAndShowMenu(){
     _updLoadUI("Preparing terrain, wildlife and lighting…");
@@ -26069,8 +26291,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     renderFrame();
     if(returning)revealGame();
-    if(isSoftwareGL) setTimeout(()=>requestAnimationFrame(frame), 24);
-    else requestAnimationFrame(frame);
+    requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
 })();
