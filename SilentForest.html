@@ -787,6 +787,11 @@ Field ambiences, footstep and axe variations generated with Sound. Original Sile
  border-block:2px solid #252c1c;box-shadow:0 3px 6px #090e0999;margin:2px -10px 14px}
 .webbing span,.webbing b{background:#232a1d;color:#e1d7b4;padding:5px 12px;outline:1px dashed #adab7980;outline-offset:-3px;box-shadow:0 1px 2px #0009}
 .webbing b{color:#27311e;background:#b7ad83;outline-color:#454d38}
+.radio-kit{display:flex;align-items:center;gap:4px;white-space:nowrap}
+.radio-kit i{display:grid;place-items:center;width:clamp(22px,5vw,32px);height:30px;background:#161b12;border:1px dashed #aaa47a;box-shadow:inset 0 3px 5px #0009;border-radius:3px}
+.radio-kit i.filled{background:#444b30;border-style:solid}
+.radio-kit img{width:95%;height:28px;object-fit:contain}
+@media(max-width:510px){.radio-kit{gap:2px}.webbing b{max-width:37%;text-align:center}}
 #panel .bp-head{color:#e1dec7;margin:0 0 9px}
 #panel .bp-grid{gap:6px 9px;grid-template-columns:repeat(7,minmax(0,1fr))}
 #panel .bp-slot,#panel .bp-slot.empty{
@@ -10327,9 +10332,26 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   };
   /* 4 fundații de piatră + 4 piloni masivi ușor înclinați (siluetă piramidală firewatch) */
   const baseSpan=2.05, topSpan=1.52;
+  const SX=1.56,SY=1.20;
+  // Sample the footprint in world space, keeping each support's upper joint fixed.
+  function support(parent,x,z,width,top,mat,scaleXZ=1,scaleY=1){
+    const c=Math.cos(parent.rotation.y),s=Math.sin(parent.rotation.y);
+    // Bound the actual terrain triangles, including cells crossed by a rotated foot.
+    const {width:w,height:h,widthSegments:nx,heightSegments:nz}=terrainGeo.parameters;
+    const cx=parent.position.x+(c*x+s*z)*scaleXZ,cz=parent.position.z+(c*z-s*x)*scaleXZ;
+    const r=width*scaleXZ*(Math.abs(c)+Math.abs(s))*.5;
+    let low=parent.position.y;
+    for(let j=Math.floor(((cz-r)/h+.5)*nz);j<=Math.ceil(((cz+r)/h+.5)*nz);j++){
+      for(let i=Math.floor(((cx-r)/w+.5)*nx);i<=Math.ceil(((cx+r)/w+.5)*nx);i++){
+        low=Math.min(low,pos.getY(j*(nx+1)+i));
+      }
+    }
+    const bottom=(low-parent.position.y-.15)/scaleY;
+    mesh(new THREE.BoxGeometry(width,top-bottom,width),mat,parent).position.set(x,(top+bottom)/2,z);
+  }
   const spanAt=y=>baseSpan+(topSpan-baseSpan)*(y/8.0);
   for(const sx of [-1,1]) for(const sz of [-1,1]){
-    mesh(new THREE.BoxGeometry(.72,.55,.72),M.stone,tower).position.set(sx*baseSpan,.22,sz*baseSpan);
+    support(tower,sx*baseSpan,sz*baseSpan,.72,.495,M.stone,SX,SY);
     towerBeam(sx*baseSpan,.35,sz*baseSpan, sx*topSpan,8.05,sz*topSpan, .28, M.trunk);
   }
   /* 3 etaje structurale cu grinzi orizontale și contravântuiri în X pe toate cele 4 fețe */
@@ -10466,7 +10488,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     gw.quaternion.setFromUnitVectors(UP_AXIS, gwD.normalize());
   }
   // A raised fire lookout. All dimensions below are in the frame of the original trusses.
-  const SX=1.56,SY=1.20,deckY=towerY+8.15*SY;
+  const deckY=towerY+8.15*SY;
   const lookout={x:TOWER.x,z:TOWER.z,lx:TOWER.x,lz:TOWER.z+4.08,disX:TOWER.x,disZ:TOWER.z+4.76,
     topY:deckY,topX:TOWER.x,topZ:TOWER.z+2.79,half:3.09,rot:0,faceYaw:Math.PI};
   function panelTexture(w,h,paint){
@@ -11962,7 +11984,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const wx=cx+Math.sin(wa)*(R-2.05), wz=cz+Math.cos(wa)*(R-2.05), wy=heightAt(wx,wz);
       const wt=new THREE.Group(); wt.position.set(wx,wy,wz); wt.rotation.y=wa; citadelGroup.add(wt);
       for(const lx of [-1.05,1.05]) for(const lz of [-1.05,1.05]){
-        mesh(new THREE.BoxGeometry(.22,3.8,.22),M.wood,wt).position.set(lx,1.9,lz);
+        support(wt,lx,lz,.22,3.8,M.wood);
       }
       mesh(new THREE.BoxGeometry(2.6,.22,2.6),M.wood,wt).position.y=3.6;
       /* Parapete sus — partea dinspre curte (-Z) are deschidere pentru scară */
@@ -12949,8 +12971,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(cAtk){ acts.attack=mixer.clipAction(cAtk); acts.attack.setLoop(THREE.LoopOnce,1); acts.attack.clampWhenFinished=false; }
       if(cDead){ acts.death=mixer.clipAction(cDead); acts.death.setLoop(THREE.LoopOnce,1); acts.death.clampWhenFinished=true; }
       ent.mixer=mixer; ent.glbActs=acts; ent.curAnim=null; ent.atkAnimT=0; ent.animLockT=0;
-      const startAct=acts.idle||acts.walk||acts.run;
-      if(startAct){ startAct.enabled=true; startAct.setEffectiveWeight(1); startAct.play(); ent.curAnim=acts.idle?"idle":acts.walk?"walk":"run"; }
+      startLocomotion(ent);
+    }
+  }
+  function startLocomotion(ent){
+    const acts=ent.glbActs;
+    if(!acts)return;
+    const key=acts.idle?"idle":acts.walk?"walk":"run";
+    if(acts[key]){
+      acts[key].reset().setEffectiveTimeScale(1).setEffectiveWeight(1).play();
+      ent.curAnim=key;
+      ent.mixer.update(0);
     }
   }
   function updateActorMatrices(force){
@@ -16546,7 +16577,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(S.bow) ownedItems.push({key:"bow",name:wLabel("bow"),qty:1,equip:"bow",dur:durPct("bow")});
       if(S.rod) ownedItems.push({key:"rod",name:wLabel("rod"),qty:1,equip:"rod",dur:durPct("rod")});
       /* Lanterna Tactică este afișată doar în bara de sus a Rucsacului (pornit/oprit), fără să ocupe slot în inventar */
-      Object.keys(NAMES).forEach(k=>{ if((S.inv[k]||0)>0) ownedItems.push({key:k,name:NAMES[k],qty:S.inv[k],use:SLOT_USE[k]||null}); });
+      Object.keys(NAMES).forEach(k=>{ if((k!=="radio"||panelTab!=="bag")&&(S.inv[k]||0)>0) ownedItems.push({key:k,name:NAMES[k],qty:S.inv[k],use:SLOT_USE[k]||null}); });
       const totalSlots=Math.max(24, Math.ceil(ownedItems.length/6)*6);
       let bpHtml="";
       for(let i=0;i<totalSlots;i++){
@@ -16765,12 +16796,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             <button type="button" id="openTrophiesBtn" style="flex:1 1 140px;padding:10px 12px;font-size:13px"> Trophies (${(S.challenges||[]).length}/${CHALLENGES.length})</button>
           </div>
           <div class="bp-wrap">
-            <div class="webbing"><span>SF &nbsp; / &nbsp; 03</span><b>${S.compass?"◈ &nbsp; Compass":"Navigation slot empty"}</b><span>${S.inv.radio} / 3 &nbsp; Radio</span></div>
+            <div class="webbing"><span>SF &nbsp; / &nbsp; 03</span><b>${S.compass?"◈ &nbsp; Compass":"Navigation slot empty"}</b><div class="radio-kit" title="Radio parts"><span>Radio ${S.inv.radio}/3</span>
+              ${[0,1,2].map(i=>i<S.inv.radio?`<i class="filled"><img src="${ICONS.radio}" alt="Radio part"></i>`:'<i></i>').join('')}
+            </div></div>
             <div class="bp-head"><span>Main compartment</span><span>Enter / A  Use &nbsp; · &nbsp; Right click / X  Hold</span></div>
             <div class="inv-inspect" id="invInspect"><div class="inv-inspect-body"><div class="inv-inspect-desc">Select an item with the stick or cursor for details and usage.</div></div></div>
             <div class="bp-grid">${bpHtml}</div>
           </div>
-          <p style="margin:10px 0 6px">Totems: <b>${totemsFound()}/5</b> · Radio Parts: <b>${S.inv.radio}/3</b>${S.coat?" · Fur Coat":""} · ${lives}${p?` · Fang ${Math.round(p.hp)}/${p.max}`:""}</p>
+          <p style="margin:10px 0 6px">Totems: <b>${totemsFound()}/5</b>${S.coat?" · Fur Coat":""} · ${lives}${p?` · Fang ${Math.round(p.hp)}/${p.max}`:""}</p>
           ${spareControls()}
           <h3>Skills</h3><div class="inventory" style="margin-bottom:10px">${skills}</div>`;
         panel.querySelectorAll("[data-spare]").forEach(el=>el.onclick=()=>{swapReserve(+el.dataset.spare);renderPanel();});
@@ -17403,7 +17436,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if((S.inv[fk]||0)<=0&&S.equip==="item"&&S.heldItem===fk){ S.heldItem=null; S.equip="fist"; }
     a.lastMealSlot=Math.floor(S.time/(DAY/2));
     a.hungry=false; a.hungryT=0; a.hungryWarn=0;
-    a.hp=Math.min(a.max,a.hp+5);
+    a.hp=Math.min(a.max,a.hp+(["raw","cooked","dried"].includes(fk)?a.max*.5:5));
     Aud.eat(); Aud.bark();
     say(`Fed Fang 1 ${(NAMES[fk]||fk).toLowerCase()}! He is satisfied until the next meal.`,3000);
     return true;
@@ -17543,6 +17576,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     e.combatUntil=e._checkAt=0;e.chase=false;
     e.relief=0;e.rung=null;e.climbMode=e.climbTower=e.onTower=null;e.decayAt=e.deathPose=e.poisonT=e.flinchT=e.fireVisT=e.biteSlow=e.dogCD=e.backOff=e.dodgeTime=e.dodgeWait=e.aimTime=e._aiDt=e.reclaimT=e.huntT=0;
     e.recaptureMarch=e.burning=false;e.route=null;e.progressT=e.routeTime=e.passSide=0;
+    // A clamped death clip otherwise keeps blending with the next life's walk.
+    e.mixer?.stopAllAction();
+    e.curAnim=null;
+    e.atkAnimT=e.animLockT=e.animSpd=e._animAcc=e._animSkip=0;
+    e._slopePitch=e._slopeRoll=e._yawVel=0;
+    e.group.rotation.x=e.group.rotation.z=0;
+    if(e.glb)e.glb.rotation.x=e.glb.rotation.z=0;
+    startLocomotion(e);
   }
   function actorData(e){
     return [e.decayAt||0,e.poisonT||0,e.backOff||0,e.withdrawX||0,e.withdrawZ||0,e.recaptureMarch?1:0,e.reclaimT||0,e.huntT||0,e.burning?1:0,e.dogCD||0,e.perchY??null,e.stage||0,e.phase2?1:0,e.enraged?1:0,e.slamCd||0,e.roarT||0,e.chargeCd||0,e.cd||0,e.cooldown||0];
@@ -20845,7 +20886,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     resetLife(a);
     clearEmbeddedProj(a);
     a.alive=true; a.carcass=false; a.looted=false; a.group.rotation.z=0; a.hp=a.max; a.group.visible=true; a.rage=0; a.roared=false;
-    a.group.position.set(a.homeX,heightAt(a.homeX,a.homeZ),a.homeZ); a.cooldown=0; a.curAnim=null; a.atkAnimT=0;
+    a.group.position.set(a.homeX,heightAt(a.homeX,a.homeZ),a.homeZ); a.cooldown=0;
   }
   function reviveSavage(s,x,z){
     resetLife(s);
@@ -20855,7 +20896,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     s.poisonT=0; s.poisonStacks=0; s.stunT=0; s.phase2=false; s.enraged=false;
     s.climbMode=null; s.climbTower=null; s.onTower=null; s.recaptureMarch=false; s.bloodRaider=false;
     if(s.origPerchY!=null) s.perchY=s.origPerchY;
-    s.group.visible=true; s.group.position.set(x,s.perchY!=null?s.perchY:heightAt(x,z),z); s.curAnim=null; s.atkAnimT=0;
+    s.group.visible=true; s.group.position.set(x,s.perchY!=null?s.perchY:heightAt(x,z),z);
   }
   function newDay(idx){
     S.blood=false; clearBloodMoonFlags();
@@ -21449,7 +21490,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function drawStory(world){
     const park=world!==scene;
-    if(park||isSoftwareGL)renderer.shadowMap.needsUpdate=true;
+    if(isSoftwareGL?shot.t===0||(_swFrameN++%5)===0:park)renderer.shadowMap.needsUpdate=true;
     const draw=()=>park?composer.render():renderFrame();
     if(!composerActive||!GFX_PRESETS[settings.gfx].postFX){
       if(park)renderer.render(world,camera);else renderFrame();
@@ -21613,6 +21654,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
   }
   function skipShot(){if(shot&&shot.t>.35)nextShot();}
+  function filmCaption(line){
+    if(shot.caption===line)return;
+    shot.caption=line;
+    $('filmLine').textContent=line;
+  }
   function filmFrame(dt,draw=true){
     if(!shot)return;
     const s=shot,gp=getPhysicalGamepad(),a=!!gp&&gpBtn(gp,0);
@@ -21795,7 +21841,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     radioLed.material.color.setHex(t<4.14?0xf39532:0x7aff8e);
     if(t>6.55)waveFlag(t);
     if(t>4.48&&shot.last<3){shot.last=3;Aud.radio();}
-    $('filmLine').textContent=t<4.8?'':t<6.56?'Ranger lookout to dispatch. Requesting extraction.':'Dispatch  /  We have your location. Rescue inbound.';
+    filmCaption(t<4.8?'':t<6.56?'Ranger lookout to dispatch. Requesting extraction.':'Dispatch  /  We have your location. Rescue inbound.');
     if(t<2.77){
       const k=smooth(0,3.6,t);
       frameView(x+.055+.28*k,y+1.335-.065*k,z-.821+.075*k,x-.58+.265*k,y+.957,z-.983,40,0,.082,.024);
@@ -22494,7 +22540,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const y=1.04+.35*drift+.68*settle;
       frameView(x,y,z,x+6*Math.sin(yaw),1.06+.11*pan,z-6*Math.cos(yaw),
         41+6*pan,6.34-.99*pan+.84*settle,.29,.006);
-      $('filmLine').textContent=t>1.35&&t<5.83?'Once, I followed their tracks to survive.':t>17.6&&t<22.44?'Now I just watch them run.':'';
+      filmCaption(t>1.35&&t<5.83?'Once, I followed their tracks to survive.':t>17.6&&t<22.44?'Now I just watch them run.':'');
     },release(){
       world.traverse(o=>{
         if(o.geometry&&!shared.has(o.geometry))owned.add(o.geometry);
@@ -23209,9 +23255,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(howlT<=0){ howlT=22+Math.random()*25; if(night&&!sheltered) Aud.howl(.35); }
 
     camH+=((S.crouch?1.14:1.7)-camH)*Math.min(1,dt*10);
-    if(moving&&grounded&&!climbState) bobT+=dt*(canRun?11.5:S.crouch?6.2:8.2);
-    walkBlend+=(((moving&&grounded&&!S.swimming&&!climbState)?1:0)-walkBlend)*Math.min(1,dt*9);
-    const bob=climbState?(Math.sin(climbPhase)*.035):(moving&&grounded&&!S.climbed?Math.sin(bobT)*(S.crouch?.022:.042):0);
+    const toLip=climbState&&ascent?.down&&ascent.time<ascent.span&&ascent.walkYaw!=null;
+    const deckStep=climbState&&ascent&&!ascent.down&&ascent.h>=(activeTower||lookout).topY;
+    const ladderWalk=toLip||deckStep;
+    if(ladderWalk)bobT+=dt*9.6;
+    else if(moving&&grounded&&!climbState) bobT+=dt*(canRun?11.5:S.crouch?6.2:8.2);
+    walkBlend+=(((ladderWalk||moving&&grounded&&!S.swimming&&!climbState)?1:0)-walkBlend)*Math.min(1,dt*9);
+    const bob=climbState&&!ladderWalk?(Math.sin(climbPhase)*.035):(moving&&grounded&&!S.climbed?Math.sin(bobT)*(S.crouch?.022:.042):0);
     const sx=(Math.random()-.5)*shake*.08, sy=(Math.random()-.5)*shake*.08;
     if(thirdPerson){
       let camDist=aiming?1.80:2.30, shOff=.42;
@@ -23311,7 +23361,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const bowPose=eq3==="bow"&&!climbState&&!S.swimming;
         const bowDraw=bowPose&&(aiming||drawHeld||swing>.01);
         let targetYaw=S.yaw+Math.PI;
-        const toLip=climbState&&ascent?.down&&ascent.time<ascent.span&&ascent.walkYaw!=null;
         if(toLip)targetYaw=ascent.walkYaw;else if(climbState) targetYaw=activeTower?activeTower.faceYaw:Math.PI;
         else if(useTrueFP||bowDraw||aiming) targetYaw=S.yaw+Math.PI;
         else if(S.swimming&&moving&&Math.hypot(dx,dz)>.05) targetYaw=Math.atan2(dx,dz);
@@ -23324,7 +23373,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         playerModel.group.rotation.y=playerFaceYaw;
 
         if(playerModel.glb&&playerModel.mixer){
-          const wantAct=toLip?'walk':(S.swimming||climbState)?"idle":(moving?(canRun?"run":"walk"):"idle");
+          const wantAct=ladderWalk?'walk':(S.swimming||climbState)?"idle":(moving?(canRun?"run":"walk"):"idle");
           if(playerModel.curAct!==wantAct&&playerModel.acts[wantAct]){
             const prev=playerModel.acts[playerModel.curAct], next=playerModel.acts[wantAct];
             const phase=prev&&playerModel.curAct!=="idle"?prev.time/prev.getClip().duration:0;
@@ -23335,7 +23384,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           crouchBlend+=((S.crouch&&!S.swimming&&!climbState?1:0)-crouchBlend)*Math.min(1,dt*11);
           swimMoveBlend+=((S.swimming&&moving?1:0)-swimMoveBlend)*Math.min(1,dt*7);
           if(S.swimming) swimPhase+=dt*(moving?(canRun?6.4:4.2):2.4);
-          playerModel.mixer.update(dt*(toLip?1.17:climbState?0.22:(S.crouch?.72:S.swimming?.45:1)));
+          playerModel.mixer.update(dt*(ladderWalk?1.17:climbState?0.22:(S.crouch?.72:S.swimming?.45:1)));
           const gm=playerModel.glb, bn=playerModel.bones;
           const tiltSwim=S.swimming&&!useTrueFP;
           const diveTilt=S.underwater?clamp(-S.pitch*.45,-.35,.35):0;
@@ -23428,43 +23477,45 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               gm.position.y-=0.26*cb;
             }
           }
-          if(climbState&&(!ascent?.down||ascent.time>=ascent.span)){
+          if(climbState&&!ladderWalk&&(!ascent?.down||ascent.time>=ascent.span)){
+            const grip=ascent.down?1:1-smooth(-.24,0,ascent.h-(activeTower||lookout).topY);
+            const climbRot=(bone,x,y,z,angle)=>rotChar(bone,x,y,z,angle*grip);
             /* Animație realistă de urcat / coborât scara: ambele mâini apucă treptele alternant, genunchii se îndoaie contralateral */
             const sC=Math.sin(climbPhase);
             const armL=0.5+0.5*sC, armR=0.5-0.5*sC;
             const legL=armR, legR=armL;
             if(bn.hips){
-              rotChar(bn.hips, 0, 0, 1, sC*0.06);
-              rotChar(bn.hips, 1, 0, 0, 0.06);
+              climbRot(bn.hips, 0, 0, 1, sC*0.06);
+              climbRot(bn.hips, 1, 0, 0, 0.06);
             }
             if(bn.spine){
-              rotChar(bn.spine, 1, 0, 0, 0.12);
-              rotChar(bn.spine, 0, 1, 0, -sC*0.14);
+              climbRot(bn.spine, 1, 0, 0, 0.12);
+              climbRot(bn.spine, 0, 1, 0, -sC*0.14);
             }
             if(bn.spine2){
-              rotChar(bn.spine2, 0, 0, 1, -sC*0.05);
+              climbRot(bn.spine2, 0, 0, 1, -sC*0.05);
             }
             if(bn.lArm){
-              rotChar(bn.lArm, 1, 0, 0, -1.32 - armL*1.12);
-              rotChar(bn.lArm, 0, 1, 0, -0.10 + armL*0.08);
-              if(bn.lFore) rotChar(bn.lFore, 1, 0, 0, -1.18 + armL*0.86);
+              climbRot(bn.lArm, 1, 0, 0, -1.32 - armL*1.12);
+              climbRot(bn.lArm, 0, 1, 0, -0.10 + armL*0.08);
+              if(bn.lFore) climbRot(bn.lFore, 1, 0, 0, -1.18 + armL*0.86);
             }
             if(bn.rArm){
-              rotChar(bn.rArm, 1, 0, 0, -1.32 - armR*1.12);
-              rotChar(bn.rArm, 0, 1, 0,  0.10 - armR*0.08);
-              if(bn.rFore) rotChar(bn.rFore, 1, 0, 0, -1.18 + armR*0.86);
+              climbRot(bn.rArm, 1, 0, 0, -1.32 - armR*1.12);
+              climbRot(bn.rArm, 0, 1, 0,  0.10 - armR*0.08);
+              if(bn.rFore) climbRot(bn.rFore, 1, 0, 0, -1.18 + armR*0.86);
             }
             if(bn.lUpLeg){
-              rotChar(bn.lUpLeg, 1, 0, 0, -0.24 - legL*1.04);
-              rotChar(bn.lUpLeg, 0, 0, 1,  0.06);
-              if(bn.lLeg) rotChar(bn.lLeg, 1, 0, 0, 0.30 + legL*1.18);
-              if(bn.lFoot) rotChar(bn.lFoot, 1, 0, 0, -0.12 - legL*0.14);
+              climbRot(bn.lUpLeg, 1, 0, 0, -0.24 - legL*1.04);
+              climbRot(bn.lUpLeg, 0, 0, 1,  0.06);
+              if(bn.lLeg) climbRot(bn.lLeg, 1, 0, 0, 0.30 + legL*1.18);
+              if(bn.lFoot) climbRot(bn.lFoot, 1, 0, 0, -0.12 - legL*0.14);
             }
             if(bn.rUpLeg){
-              rotChar(bn.rUpLeg, 1, 0, 0, -0.24 - legR*1.04);
-              rotChar(bn.rUpLeg, 0, 0, 1, -0.06);
-              if(bn.rLeg) rotChar(bn.rLeg, 1, 0, 0, 0.30 + legR*1.18);
-              if(bn.rFoot) rotChar(bn.rFoot, 1, 0, 0, -0.12 - legR*0.14);
+              climbRot(bn.rUpLeg, 1, 0, 0, -0.24 - legR*1.04);
+              climbRot(bn.rUpLeg, 0, 0, 1, -0.06);
+              if(bn.rLeg) climbRot(bn.rLeg, 1, 0, 0, 0.30 + legR*1.18);
+              if(bn.rFoot) climbRot(bn.rFoot, 1, 0, 0, -0.12 - legR*0.14);
             }
           }
           if(S.swimming&&!climbState&&!useTrueFP){
@@ -23837,7 +23888,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           const pb=playerModel.body, hd=playerModel.head;
           if(playerModel.fbBoneArmor) playerModel.fbBoneArmor.visible=S.armor>0;
           const [RL,LL]=playerModel.legs, [RA,LA]=playerModel.arms;
-          if(climbState){
+          if(climbState&&!ladderWalk){
             const cp=Math.sin(climbPhase);
             pb.rotation.set(.08, cp*.08, 0);
             pb.position.y=Math.abs(cp)*.04;
@@ -25298,7 +25349,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(switching){last=now;requestAnimationFrame(frame);return;}
     if(returning&&!running)revealGame();
     if(shot){
-      const delta=Math.max(0,Math.min(.125,(now-last)*.001));last=now;simNow+=delta*1000;
+      const elapsedMs=Math.max(0,now-last);last=now;
+      if(elapsedMs>0&&['call','lift','park'].includes(shot.name))updateFrameTiming(elapsedMs);
+      // Spread isolated long frames across subsequent frames without losing scene time.
+      const pending=(shot.pending||0)+Math.min(.125,elapsedMs*.001);
+      const delta=Math.min(pending,Math.max(1/30,pending*.55));
+      shot.pending=pending-delta;simNow+=delta*1000;
       filmFrame(delta);requestAnimationFrame(frame);return;
     }
     if(!running||paused){pollGamepad(Math.min(.05,(now-last)*.001));last=now;requestAnimationFrame(frame);return}
