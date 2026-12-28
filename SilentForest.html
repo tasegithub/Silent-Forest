@@ -10733,6 +10733,45 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const lx=dx*_cbCos - dz*_cbSin, lz=dx*_cbSin + dz*_cbCos;
     return Math.abs(lx)<3.75 && lz>-3.25 && lz<5.25;
   };
+  // Cabin coordinates: +Z points out through the door and across the porch.
+  function cabinLocal(x,z){
+    const dx=x-CABIN.x,dz=z-CABIN.z;
+    return {x:dx*_cbCos-dz*_cbSin,z:dx*_cbSin+dz*_cbCos};
+  }
+  const guardCircuit=[[0,8.6],[7.6,8.6],[7.6,0],[7.6,-7],[0,-7],[-7.6,-7],[-7.6,0],[-7.6,8.6]]
+    .map(([x,z])=>cabinWorld(x,z));
+  function guardPatrol(a,x,z){
+    if(a.patrolIndex==null){
+      let near=Infinity;
+      guardCircuit.forEach((p,i)=>{
+        const d=dist(x,z,p.x,p.z);
+        if(d<near){near=d;a.patrolIndex=i;}
+      });
+      a.route=null;
+    }
+    const p=guardCircuit[a.patrolIndex];
+    if(dist(x,z,p.x,p.z)<.55){
+      a.patrolIndex=(a.patrolIndex+1)%guardCircuit.length;
+      a.route=null;
+    }
+    return guardCircuit[a.patrolIndex];
+  }
+  function porchClearance(x,z){
+    const p=cabinLocal(x,z);
+    return Math.max(Math.abs(p.x)-3.8,p.z-5.32,3.18-p.z);
+  }
+  function guardSurface(x,z){
+    // Ease each paw up the lip, including when the hind paws are still outside.
+    const y=surfaceY(x,z),edge=porchClearance(x,z);
+    return y+Math.max(0,cabinY+.23-y)*(1-smooth(0,.52,edge));
+  }
+  function guardAlert(){
+    const a=cabinBearRef;
+    if(!a?.alive||godMode||S.inBunker||S.climbed)return;
+    if(!a.pursuing){a.route=null;a.routeTime=0;}
+    a.pursuing=true;a.returningHome=false;a.waterFleeT=0;
+    a.rage=Math.max(a.rage,18);
+  }
   const cabinFloorAt=(wx,wz)=>{
     const dx=wx-CABIN.x, dz=wz-CABIN.z;
     const lx=dx*_cbCos - dz*_cbSin, lz=dx*_cbSin + dz*_cbCos;
@@ -12688,7 +12727,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   /* ---- Ursul, mistreții, ciupercile, totemurile (prădătorii apar doar departe de zona de start SPAWN) ---- */
   { let b=0,t=0; while(b<3&&t++<680){ const p=randomSpot(4); if(p&&dist(p.x,p.z,SPAWN.x,SPAWN.z)>115&&dist(p.x,p.z,CITADEL.x,CITADEL.z)>CITADEL.r+32&&!animals.some(a=>a.kind==="bear"&&dist(a.group.position.x,a.group.position.z,p.x,p.z)<90)){ makeAnimal("bear",p.x,p.z); b++; } } }
   /* Gardieni dedicati la intrarea în Cabană (Ursul Cabanei) și la intrarea în Buncăr (Gardianul Buncărului) */
-  { const cbw=cabinWorld(0, 7.2); cabinBearRef=makeAnimal("bear", cbw.x, cbw.z); cabinBearRef.isCabinGuard=true;
+  { const cbw=guardCircuit[0]; cabinBearRef=makeAnimal("bear", cbw.x, cbw.z); cabinBearRef.isCabinGuard=true;
     cabinBearRef.attackScale=cabinBearRef.base;
     cabinBearRef.base*=1.7;
     cabinBearRef.group.scale.setScalar(cabinBearRef.base);
@@ -13131,6 +13170,31 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       });
     });
   }
+  function fitGuardKey(a){
+    // Fit in metres before parenting to the animated neck, cancelling the
+    // guardian's larger scale so the key still fits a human hand.
+    const loop=new THREE.Group(),key=new THREE.Group(),V=THREE.Vector3;
+    a.group.add(loop);loop.scale.setScalar(1/a.base);
+    const cord=new THREE.MeshStandardMaterial({color:0x593321,roughness:.86});
+    const brass=new THREE.MeshStandardMaterial({color:0xeeb05b,metalness:.58,roughness:.34});
+    const path=new THREE.CatmullRomCurve3([
+      new V(0,2.15,1.89),new V(-.35,2,1.9),new V(-.44,1.73,1.89),
+      new V(-.29,1.38,1.87),new V(.06,1.25,1.88),new V(.42,1.43,1.91),
+      new V(.45,1.76,1.9),new V(.32,2.02,1.89)
+    ],true);
+    mesh(new THREE.TubeGeometry(path,56,.022,8,true),cord,loop);
+    loop.add(key);a.keyPendant=key;
+    key.position.set(.43,1.45,1.91);key.rotation.y=1.26;
+    mesh(new THREE.TorusGeometry(.033,.008,8,20),brass,key).rotation.y=Math.PI/2;
+    mesh(new THREE.TorusGeometry(.045,.011,10,30),brass,key).position.y=-.064;
+    mesh(new THREE.CylinderGeometry(.013,.013,.152,12),brass,key).position.y=-.183;
+    for(const y of [-.124,-.144])mesh(new THREE.CylinderGeometry(.021,.021,.01,12),brass,key).position.y=y;
+    for(const y of [-.213,-.246])mesh(new THREE.BoxGeometry(.046,.02,.021),brass,key).position.set(.026,y,0);
+    mergeStaticGroupByMaterial(key);
+    const neck=a.glb.getObjectByName("neck1")||a.neckBone;
+    if(neck)neck.attach(loop);
+    key.visible=!S.cabinKeyLooted;
+  }
   function attachRiggedGLB(ent, gltf, exactScale, yawOff=0, tintHex=null, collarH=0.92){
     if(!ent||!ent.group||!gltf||!gltf.scene||ent.glb) return;
     const cloneFn=(SkeletonUtils&&SkeletonUtils.clone)?SkeletonUtils.clone:(o=>o.clone(true));
@@ -13219,6 +13283,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       ent.mixer=mixer; ent.glbActs=acts; ent.curAnim=null; ent.atkAnimT=0; ent.animLockT=0;
       startLocomotion(ent);
     }
+    if(ent.isCabinGuard)fitGuardKey(ent);
   }
   function startLocomotion(ent){
     const acts=ent.glbActs;
@@ -14837,13 +14902,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Stare ---- */
   function newState(){
-    return {inv:{wood:0,stone:0,berry:0,raw:0,cooked:0,dried:0,fish:0,cookedFish:0,driedFish:0,arrow:0,parrow:0,farrow:0,torch:0,bone:0,hide:0,fur:0,herb:0,bandage:0,mush:0,toxic:0,radio:0,waterskin:0,cabinKey:0,bunkerKey:0},bottleWater:0,bottleFill:0,rawWaterDrinks:0,rawWaterT:0,tipsShown:{},
+    return {inv:{wood:0,stone:0,berry:0,raw:0,cooked:0,dried:0,fish:0,cookedFish:0,driedFish:0,arrow:0,parrow:0,farrow:0,torch:0,bone:0,hide:0,fur:0,herb:0,bandage:0,mush:0,toxic:0,radio:0,waterskin:0,cabinKey:0,bunkerKey:0,citadelKey:0},bottleWater:0,bottleFill:0,rawWaterDrinks:0,rawWaterT:0,tipsShown:{},
       axe:false,pick:false,knife:false,spear:false,bow:false,rod:false,
       wTier:{axe:0,pick:0,knife:0,spear:0,bow:0,rod:0},
       dur:{axe:0,pick:0,knife:0,spear:0,bow:0,rod:0},
       durMax:{axe:85,pick:85,knife:70,spear:75,bow:85,rod:60},
       equip:"fist",heldItem:null,hotbarOrder:["fist"],torchT:0,
-      compass:false,lives:3,deathPending:false,spares:[],hp:100,hunger:100,thirst:100,warm:100,stam:150,mind:100,armor:0,bleed:0,oxygen:100,underwater:false,spoil:300,time:DAY*0.02,towerFound:false,citadelFound:false,cabinFound:false,cabinLooted:false,cabinUnlocked:false,cabinDoorOpen:false,cabinKeyLooted:false,cabinChestLoot:null,bunkerFound:false,bunkerLooted:false,bunkerUnlocked:false,bunkerDoorOpen:false,bunkerKeyLooted:false,bunkerCrateLoot:null,inBunker:false,steelAxe:false,flashlight:false,flashOn:false,arrowType:"normal",notesFound:[],coltXP:0,coltLv:1,upg:{quiver:false,armor:false},challenges:[],fogGrid:null,
+      compass:false,lives:3,deathPending:false,spares:[],hp:100,hunger:100,thirst:100,warm:100,stam:150,mind:100,armor:0,bleed:0,oxygen:100,underwater:false,spoil:300,time:DAY*0.02,towerFound:false,citadelFound:false,cabinFound:false,cabinLooted:false,cabinUnlocked:false,cabinDoorOpen:false,cabinKeyLooted:false,cabinChestLoot:null,bunkerFound:false,bunkerLooted:false,bunkerUnlocked:false,bunkerDoorOpen:false,bunkerKeyLooted:false,citadelKeyLooted:false,altarUnlocked:false,bunkerCrateLoot:null,inBunker:false,steelAxe:false,flashlight:false,flashOn:false,arrowType:"normal",notesFound:[],coltXP:0,coltLv:1,upg:{quiver:false,armor:false},challenges:[],fogGrid:null,
       px:SPAWN.x,py:heightAt(SPAWN.x,SPAWN.z),pz:SPAWN.z,yaw:0,pitch:0,vy:0,climbed:false,crouch:false,
       got:{wood:0,stone:0,hunt:false,cook:false,tower:false,fire:false,shelter:false},
       rain:0,fog:0,winter:false,reveal:0,respawns:0,cause:"",diff:settings.diff,mode:settings.mode,ach:[],armorMade:false,coat:false,
@@ -15988,7 +16053,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Meșteșugit ---- */
   const NAMES={wood:"Wood",stone:"Stone",berry:"Berries",mush:"Mushrooms",raw:"Raw Meat",cooked:"Cooked Meat",dried:"Dried Meat",fish:"Raw Fish",cookedFish:"Roasted Fish",driedFish:"Dried Fish",rod:"Fishing Rod",
-    arrow:"Arrows",parrow:"Poison Arrows",farrow:"Fire Arrows",torch:"Torches",bone:"Bones",hide:"Hide",fur:"Fur",herb:"Herbs",toxic:"Red Mushrooms",bandage:"Bandages",radio:"Radio Parts",waterskin:"Leather Waterskin",cabinKey:"Cabin Key",bunkerKey:"Bunker Key",steelAxeItem:"Steel Axe",compassItem:"Field compass",flashlightItem:"Tactical Flashlight"};
+    arrow:"Arrows",parrow:"Poison Arrows",farrow:"Fire Arrows",torch:"Torches",bone:"Bones",hide:"Hide",fur:"Fur",herb:"Herbs",toxic:"Red Mushrooms",bandage:"Bandages",radio:"Radio Parts",waterskin:"Leather Waterskin",cabinKey:"Cabin Key",bunkerKey:"Bunker Key",citadelKey:"Citadel Key",steelAxeItem:"Steel Axe",compassItem:"Field compass",flashlightItem:"Tactical Flashlight"};
   const ITEM_DESC={
     wood:"Basic material from trees and branches. Used for campfires, shelters, tools, weapons, and structures.",
     stone:"Hard stone from rocks and boulders. Essential for axes, pickaxes, knives, spears, arrows, and cauldrons.",
@@ -15999,6 +16064,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     dried:"Rack-dried jerky. Never spoils! Restores +35 hunger and +8 health anywhere.",
     arrow:"Standard bow ammunition. Recoverable from targets and fallen animals or savages.",
     parrow:"Venom-tipped arrows: 2% max HP/sec for 5s. No stacking or refresh.",
+    citadelKey:"The Chieftain’s crowned key. Unlocks the chest on the Citadel altar.",
     cabinKey:"Old iron key looted from the Cabin Bear. Unlocks the Ranger's Cabin door.",
     bunkerKey:"Heavy military key looted from the Bunker Guardian. Unlocks the armored bunker hatch.",
     steelAxeItem:"Steel Axe (+45% damage and fast chopping, durability 260).",
@@ -16370,6 +16436,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     armor:"bone",boneArmor:"bone",coat:"fur",waterskin:"waterskin",bandage:"bandage",useBandage:"bandage",berry:"berry",mush:"mush",tea:"herb",stew:"cooked",boil:"waterskin",
     cook:"cooked",cooked:"cooked",dried:"dried",raw:"raw",rod:"rod",cookFish:"cookedFish",cookedFish:"cookedFish",driedFish:"driedFish",fish:"fish"};
   const SLOT_USE={berry:"berry",mush:"mush",cooked:"cooked",dried:"dried",raw:"raw",fish:"fish",cookedFish:"cookedFish",driedFish:"driedFish",bandage:"useBandage",waterskin:"drinkBottle"};
+  // The bow, teeth and metal identify each key even at backpack icon size.
+  function keyIcon(light,dark,bow,teeth,mark){
+    return "data:image/svg+xml,"+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80">
+      <defs><linearGradient id="metal" x2=".95" y2=".34"><stop stop-color="${dark}"/><stop offset=".32" stop-color="${light}"/><stop offset=".62" stop-color="${dark}"/><stop offset="1" stop-color="${light}"/></linearGradient></defs>
+      <g transform="rotate(43 40 40)" stroke="#1d1814" stroke-width="1.7" stroke-linejoin="round" fill="url(#metal)">
+      <path d="M36 23h8v30${teeth}H36Z"/><path d="${bow}" fill-rule="evenodd"/>
+      <path d="M33 31h14v5H33z"/><path d="M39 38v30" stroke="${light}"/>${mark}</g></svg>`);
+  }
+  ICONS.cabinKey=keyIcon("#fff0bd","#945127","M40 4a13 13 0 1 1 0 26a13 13 0 1 1 0-26M40 10a7 7 0 1 0 0 14a7 7 0 1 0 0-14","h11v6h-6v5h6v7H44v3","");
+  ICONS.bunkerKey=keyIcon("#e4faff","#496682","M26 5h28v19l-8 7H34l-8-7ZM33 10v5h14v-5Z","h7v5h-4v5h4v5l-10 8",'<path fill="#223747" d="M32 19h16v7H32z"/><path stroke="#efb74d" d="M35 25l3-5m3 5 3-5"/>');
+  ICONS.citadelKey=keyIcon("#fff2a0","#b07611","M40 2l8 7 9-4-4 18-13 9-13-9-4-18 9 4Z","h14v7h-6v6h6v6H44v3",'<path fill="#aa2630" d="M40 8l7 9-7 9-7-9Z"/><path stroke="#ffbe96" d="M36 17l4-5"/>');
   if(!ICONS.waterskin&&ICONS.hide) ICONS.waterskin=ICONS.hide;
   const WEAP_NAME={axe:"Axe",pick:"Pickaxe",knife:"Knife",spear:"Spear",bow:"Bow",rod:"Fishing Rod",torch:"Torch",fist:"Fist"};
   function resetScroll(el){
@@ -16869,7 +16946,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(panelTab==="box"&&activeBox){
         const isDev=!!activeBox.isDev;
         const bi=activeBox.inv||{};
-        const allDevKeys=Object.keys(NAMES).filter(k=>!["cabinKey","bunkerKey","steelAxeItem","compassItem","flashlightItem"].includes(k));
+        const allDevKeys=Object.keys(NAMES).filter(k=>!["cabinKey","bunkerKey","citadelKey","steelAxeItem","compassItem","flashlightItem"].includes(k));
         const devToolsList=[
           ...WEAPON_RECIPES.map(w=>({id:w.id, ico:w.ico, name:w.name, badge:"T"+w.tier})),
           {id:"armor", ico:"bone", name:"Bone Armor", badge:"100%"},
@@ -17382,7 +17459,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         else if(S.equip==="knife") lbl=nP>0?`E — Harvest savage (Knife) & ammo (${nP})`:"E — Harvest savage (Knife)";
         else if(nP>0) lbl=`E — Recover ammo (${nP}) · Knife to harvest`;
         else lbl=S.knife?"Equip your knife to harvest resources":"You need a Knife to harvest resources";
-        const sLbl=(s.role==="bunkerBoss"&&!S.bunkerKeyLooted)?"E — Take Bunker Key from Guardian":lbl;
+        const sLbl=s===citadelBossRef&&chiefHasKey()?"E — Take Citadel Key from Chieftain":(s.role==="bunkerBoss"&&!S.bunkerKeyLooted)?"E — Take Bunker Key from Guardian":lbl;
         tryPick("savageCarcass",s,sLbl,s.x,savageBaseY(s)+.32,s.z,3.4,1.05);
       }
     }
@@ -17533,6 +17610,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             best.type==="bush"?"E — Pick berries":
             best.type==="mush"?(best.ref.toxic?"E — Pick red mushroom (toxic)":"E — Pick mushroom"):
             best.type==="totem"?"E — Touch ancient totem":
+            best.type==="crate"&&best.ref.isCitadelAltar&&!S.altarUnlocked?
+              (canUnlockAltar()?"E — Unlock altar chest (Citadel Key)":"🔒 Defeat the Chieftain and take his Citadel Key"):
             best.type==="crate"?"E — Open supply crate":
             best.type==="rack"?(((best.ref.dried||0)+(best.ref.driedFish||0))>0?`E — Take dried meat/fish (${(best.ref.dried||0)+(best.ref.driedFish||0)}/4 ready)`:`E — Hang meat or fish to dry (${best.ref.items.length}/4 · 5 min)`):
             best.type==="box"?(best.ref&&best.ref.isDev?"E — Open Infinite Chest (All materials ∞)":"E — Open Storage Chest (48 slots)"):
@@ -17564,7 +17643,21 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   let activeCrate=null;
   function crateHasLoot(r){ return r&&r.loot&&Object.values(r.loot).some(v=>v>0); }
+  function chiefHasKey(){
+    return !S.altarUnlocked&&!S.citadelKeyLooted&&!remains.some(b=>b.items.citadelKey);
+  }
+  function canUnlockAltar(){
+    // Only a killed Chieftain or his dropped satchel can award this flag.
+    return S.citadelKeyLooted&&S.inv.citadelKey>0;
+  }
   function openCrate(r){
+    if(r.isCitadelAltar&&!S.altarUnlocked){
+      if(!canUnlockAltar()){
+        say("🔒 The altar chest needs the Citadel Key. Defeat the Chieftain and loot his body.",3400);
+        return;
+      }
+      S.inv.citadelKey--; S.altarUnlocked=true;
+    }
     if(!r.opened){
       r.opened=true; S.stats.crates++; Aud.craft();
       if(r.lid){ r.lid.rotation.x=-1.85; r.lid.position.set(0,.68,-.34); }
@@ -17801,6 +17894,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(e.isCabinGuard&&!S.cabinKeyLooted)items.cabinKey=1;
     if(e.role==="bunkerBoss"&&!S.bunkerKeyLooted)items.bunkerKey=1;
+    if(e===citadelBossRef&&chiefHasKey())items.citadelKey=1;
     return items;
   }
   function expireBody(e){
@@ -17819,6 +17913,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       S.inv[k]=(S.inv[k]||0)+n;
       if(k==='raw')S.spoil=Math.max(240,S.spoil||0);
       if(k==='bunkerKey')S.bunkerKeyLooted=true;
+      if(k==='citadelKey')S.citadelKeyLooted=true;
       if(k==='cabinKey')S.cabinKeyLooted=true;
     }
     scene.remove(b.group);remains.splice(i,1);Aud.craft();
@@ -17835,6 +17930,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function resetLife(e){
     e.combatUntil=e._checkAt=0;e.chase=false;
+    if(e.isCabinGuard){
+      e.pursuing=e.returningHome=false;e.patrolIndex=null;
+      e.chargeT=e.roarT=e.slamWindT=e.telegraphT=e.recoverT=0;
+      if(e.keyPendant)e.keyPendant.visible=true;
+    }
     e.relief=0;e.rung=null;e.climbMode=e.climbTower=e.onTower=null;e.decayAt=e.deathPose=e.poisonT=e.flinchT=e.fireVisT=e.biteSlow=e.dogCD=e.backOff=e.dodgeTime=e.dodgeWait=e.aimTime=e._aiDt=e.reclaimT=e.huntT=0;
     e.recaptureMarch=e.burning=false;e.route=null;e.progressT=e.routeTime=e.passSide=0;
     // A clamped death clip otherwise keeps blending with the next life's walk.
@@ -18365,6 +18465,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(t.type==="workbench"){ if(fresh) togglePanel("bench"); return; }
     if(t.type==="cabinDoor"){
       if(!fresh) return;
+      guardAlert();
       if(!S.cabinUnlocked){
         if(S.cabinKeyLooted&&(S.inv.cabinKey||0)>0&&(!cabinBearRef||!cabinBearRef.alive)){
           S.inv.cabinKey--; S.cabinUnlocked=true; S.cabinDoorOpen=true;
@@ -18526,18 +18627,19 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const linkedSnare=traps.find(tp=>tp.kind==="snare"&&tp.caughtAnimal===a)||null;
       if(linkedSnare){ harvestTrappedAnimal(linkedSnare, a); return; }
       const nP=(a.embeddedProj&&a.embeddedProj.length)||0;
-      if(nP>0&&(a.looted||S.equip!=="knife")){
-        const recTxt=recoverEmbeddedProj(a);
-        if(a.looted){ a.carcass=false; a.group.visible=false; }
-        say(`Recovered ${recTxt} from the body.${!a.looted?" Use a Knife to harvest resources.":""}`,2800);
-        return;
-      }
       if(a.isCabinGuard&&!S.cabinKeyLooted){
+        if(a.keyPendant)a.keyPendant.visible=false;
         S.cabinKeyLooted=true; S.inv.cabinKey=(S.inv.cabinKey||0)+1; Aud.craft();
         if(S.equip!=="knife"){
           say("🗝️ Found the Ranger's Cabin Key on the bear! Equip a Knife to harvest meat and fur.",4800);
           return;
         }
+      }
+      if(nP>0&&(a.looted||S.equip!=="knife")){
+        const recTxt=recoverEmbeddedProj(a);
+        if(a.looted){ a.carcass=false; a.group.visible=false; }
+        say(`Recovered ${recTxt} from the body.${!a.looted?" Use a Knife to harvest resources.":""}`,2800);
+        return;
       }
       if(S.equip!=="knife"){
         say(S.knife?"Equip your Knife (key 4 / LB) to harvest resources.":"You need a Knife (Crafting → RB) to harvest the animal.",3000);
@@ -18567,10 +18669,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(t.type==="savageCarcass"){
       if(!fresh) return;
       const s=t.ref, nP=(s.embeddedProj&&s.embeddedProj.length)||0;
-      if(nP>0&&(s.looted||S.equip!=="knife")){
-        const recTxt=recoverEmbeddedProj(s);
-        if(s.looted){ s.carcass=false; s.group.visible=false; }
-        say(`Recovered ${recTxt} from savage.${!s.looted?" Use a Knife to harvest resources.":""}`,2800);
+      if(s.alive||!s.carcass)return;
+      if(s===citadelBossRef&&chiefHasKey()){
+        S.citadelKeyLooted=true; S.inv.citadelKey=1; Aud.craft();
+        say("Citadel Key acquired. You can now open the altar chest.",3600);
         return;
       }
       if(s.role==="bunkerBoss"&&!S.bunkerKeyLooted){
@@ -18579,6 +18681,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           say("🗝️ Found the Bunker Key on the Guardian! Equip a Knife to harvest bones and hide.",4800);
           return;
         }
+      }
+      if(nP>0&&(s.looted||S.equip!=="knife")){
+        const recTxt=recoverEmbeddedProj(s);
+        if(s.looted){ s.carcass=false; s.group.visible=false; }
+        say(`Recovered ${recTxt} from savage.${!s.looted?" Use a Knife to harvest resources.":""}`,2800);
+        return;
       }
       if(S.equip!=="knife"){
         say(S.knife?"Equip your Knife (key 4 / LB) to harvest resources.":"You need a Knife (Crafting → RB) to harvest the savage.",3000);
@@ -18989,13 +19097,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(a.hp<=0){
       a.alive=false; a.carcass=true; a.looted=false; a.decayAt=S.time+gameHour;a.poisonT=0;a.deathPose=0; dropEmbeddedProjOnCorpse(a);
       a.group.visible=true;
+      const deathFloor=(a.isCabinGuard?guardSurface:heightAt)(a.group.position.x,a.group.position.z);
       if(a.glbActs&&a.glbActs.death){
         a.group.rotation.z=0;
-        a.group.position.y=heightAt(a.group.position.x,a.group.position.z);
+        a.group.position.y=deathFloor;
         updateRiggedAnim(a, 0.016, 0, true);
       } else {
         a.group.rotation.z=Math.PI/2;
-        a.group.position.y=heightAt(a.group.position.x,a.group.position.z)+.26*a.base;
+        a.group.position.y=deathFloor+.26*a.base;
       }
       if(a.eyes) a.eyes.forEach(ey=>{ ey.visible=false; });
       S.got.hunt=true; S.stats.kills++;
@@ -19055,7 +19164,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(s.role==="boss"){
         S.inv.bone+=4; S.inv.hide+=3; S.inv.arrow+=6; S.inv.cooked+=2;
         Aud.ach();
-        say("You defeated the Citadel Chieftain! (+4 bones, +3 hide, +6 arrows, +2 cooked meat). Grab the radio part from the altar!",5400);
+        say("You defeated the Citadel Chieftain! (+4 bones, +3 hide, +6 arrows, +2 cooked meat). Loot his Citadel Key to open the altar chest!",5400);
       } else {
         const rName=s.role==="brute"?"a savage brute":s.role==="archer"?"a savage archer":"a savage";
         say((src==="pet"?`Fang took down ${rName}.`:`You took down ${rName}.`)+" Approach with a Knife to harvest resources.",3600);
@@ -19501,7 +19610,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     // Even a very small step may leave a newly lit fire or a flooded bank.
     // Compare against the current distance instead of a fixed speed threshold.
     const dry=surfaceY(x,z),startDeep=dry<-.4||dry<.35&&heightAt(x,z)<-.48;
+    const avoidDeck=e.isCabinGuard&&!e.chase;
+    const deckMargin=avoidDeck?Math.min(2.35,porchClearance(x,z)):0;
     function canStep(u,v){
+      if(avoidDeck&&porchClearance(u,v)<deckMargin-.0001)return false;
       if(!walkable(u,v,r)){
         const inland=x*x+z*z>(RADIUS-5)**2&&u*u+v*v<x*x+z*z;
         if(!(inland||startDeep&&surfaceY(u,v)>dry)||!clearOfSolids(u,v,r))return false;
@@ -19607,8 +19719,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const [w,l]=pawSpan[ent.kind],side=w*ent.base,fwd=l*ent.base;
     const c=Math.cos(g.rotation.y),s=Math.sin(g.rotation.y);
     const fx=s*fwd,fz=c*fwd,rx=c*side,rz=-s*side;
-    const fr=surfaceY(x+fx+rx,z+fz+rz),fl=surfaceY(x+fx-rx,z+fz-rz);
-    const br=surfaceY(x-fx+rx,z-fz+rz),bl=surfaceY(x-fx-rx,z-fz-rz);
+    const support=ent.isCabinGuard?guardSurface:surfaceY;
+    const fr=support(x+fx+rx,z+fz+rz),fl=support(x+fx-rx,z+fz-rz);
+    const br=support(x-fx+rx,z-fz+rz),bl=support(x-fx-rx,z-fz-rz);
     // In YXZ, positive X tips +Z down. Roll about the pitched forward axis.
     const pitch=clamp(-Math.atan2(fr+fl-br-bl,4*fwd),-.82,.82);
     ent._slopePitch=pitch;
@@ -19878,6 +19991,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const torchOn=S.equip==="torch"&&S.torchT>0;
     const playerInWater=S.swimming||heightAt(S.px,S.pz)<-0.60;
     bossRef=null;
+    const entrance=cabinLocal(S.px,S.pz);
+    const atDoor=entrance.z>=3.12&&entrance.z<=7.6&&Math.abs(entrance.x)<=(entrance.z<=5.32?3.8:2.6);
+    if(atDoor)guardAlert();
     const fang=pet(),step=dt;
     for(const a of animals){
       let dt=step;
@@ -20002,7 +20118,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const ag=(night?22:16)*aggM;
         const warnAg=ag+8;
         const dCabinHome = a.isCabinGuard ? dist(ax,az,a.homeX,a.homeZ) : 0;
-        if(a.pursuing && (dCabinHome>=165 || (d>58 && a.rage<=0) || godMode)){
+        if(a.pursuing && ((!atDoor&&dCabinHome>=165) || (d>58 && a.rage<=0) || godMode)){
           a.pursuing=false; a.rage=0; a.roared=false; a.returningHome=true;
         }
         if(!godMode&&a.waterFleeT>0){
@@ -20010,19 +20126,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         } else if(playerInWater && (a.pursuing || a.rage>0 || d<22) && !godMode){
           dx=S.px-ax; dz=S.pz-az;
           sp=(d>5.5&&heightAt(ax+dx/(d||1)*1.4,az+dz/(d||1)*1.4)>-0.50)?3.4:0; busy=true; a.aiState="Stalk";
-        } else if(a.returningHome && dCabinHome>14){
-          if(!godMode && !S.climbed && d<14 && dCabinHome<150){
-            a.returningHome=false; a.pursuing=true; a.rage=14;
-          } else {
-            dx=a.homeX-ax; dz=a.homeZ-az; sp=4.6; busy=true; a.roared=false; a.warned=false; a.aiState="Return";
-          }
-        } else if(a.isCabinGuard && !a.pursuing && dCabinHome>16 && d>=ag && a.rage<=0){
-          a.returningHome=false;
-          dx=a.homeX-ax; dz=a.homeZ-az; sp=3.4; busy=true; a.roared=false; a.aiState="Return";
+        } else if(a.isCabinGuard&&(godMode||S.climbed||(!a.pursuing&&a.rage<=0&&d>=ag))){
+          const p=guardPatrol(a,ax,az);
+          dx=p.x-ax;dz=p.z-az;busy=true;
+          a.returningHome=dCabinHome>19;
+          a.roared=a.warned=false;
+          a.aiState=a.returningHome?"Return":"Patrol";
+          sp=a.returningHome?4.6:1.65;
         } else if(nf&&!isPhase2&&!a.isCabinGuard){
           dx=ax-nf.x; dz=az-nf.z; sp=3.6; busy=true; a.roared=false; a.warned=false; a.aiState="Flee";
         } else if(!godMode&&(d<ag||a.rage>0||a.pursuing)&&!S.climbed){
-          if(a.isCabinGuard){ a.pursuing=true; a.returningHome=false; }
+          if(a.isCabinGuard){ a.pursuing=true; a.returningHome=false; a.patrolIndex=null; }
           busy=true; a.chase=true;
           if(!a.roared){ a.rage=Math.max(a.rage,14); a.roared=true; a.roarT=0.85; a.aiState="Telegraph"; Aud.roar(a); shake=Math.min(1,shake+.55); say("The brown bear rears up and roars!",2800); }
           const ux=(S.px-ax)/(d||1), uz=(S.pz-az)/(d||1);
@@ -20057,7 +20171,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             } else if(a.chargeT<=dt*1.5){ a.recoverT=0.85; }
           } else if(openReach&&isPhase2 && a.slamCd<=0 && d<5.4 && d>1.2){
             a.slamWindT=0.65; dx=ux; dz=uz; sp=0; a.aiState="Telegraph"; Aud.growl(a);
-          } else if(sheltered&&d<3.6){
+          } else if(sheltered&&d<3.6&&!(a.isCabinGuard&&atDoor)){
             dx=-uz; dz=ux; sp=1.4; a.aiState="Stalk";
           } else if(openReach&&d<Math.max(3.15, 1.5*(a.attackScale||a.base)+1.15)){
             sp=0; dx=ux; dz=uz;
@@ -20164,14 +20278,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(sp>0&&!a.tame&&!a.burning){
         // Pursue a real destination around corners. Keep the natural flanking
         // direction and herd separation when the way is already open.
-        const goal=(a.chase&&!playerInWater)||!busy||a.aiState==="Return"||seekingBait;
+        const goal=a.isCabinGuard||(a.chase&&!playerInWater)||!busy||a.aiState==="Return"||seekingBait;
         let p=null;
         if(goal){
           const tx=a.chase?S.px:ax+dx,tz=a.chase?S.pz:az+dz;
           p=waypointFor(a,ax,az,tx,tz,radius+.05,dt);
         }
         if(p){dx=p.x-ax;dz=p.z-az;}
-        else if(!a.chargeT)[dx,dz]=computeContextSteering(a,ax,az,dx,dz,radius,3.8);
+        else if(!a.chargeT&&!a.isCabinGuard)[dx,dz]=computeContextSteering(a,ax,az,dx,dz,radius,3.8);
       }
       if(a.kind==="goat"){
         a._yawVel=0;
@@ -24734,7 +24848,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(S.bunkerCrateLoot&&typeof S.bunkerCrateLoot==="object"){ BUNKER.crateObj.loot=Object.assign({},S.bunkerCrateLoot); BUNKER.crateObj.open=true; if(BUNKER.crateLid) BUNKER.crateLid.rotation.x=-1.45; }
       else if(S.bunkerLooted){ BUNKER.crateObj.loot.flashlightItem=0; BUNKER.crateObj.open=true; if(BUNKER.crateLid) BUNKER.crateLid.rotation.x=-1.45; }
       if(S.equip==="flashlight") S.equip="fist";
-      if(!S.cabinKeyLooted){ S.inv.cabinKey=0; S.cabinUnlocked=false; S.cabinDoorOpen=false; if(cabinBearRef&&cabinBearRef.alive){ const cbw=cabinWorld(0,7.2); cabinBearRef.homeX=cbw.x; cabinBearRef.homeZ=cbw.z; if(dist(cabinBearRef.group.position.x,cabinBearRef.group.position.z,cbw.x,cbw.z)>20){ cabinBearRef.group.position.set(cbw.x,heightAt(cbw.x,cbw.z),cbw.z); } } }
+      if(!S.cabinKeyLooted){ S.inv.cabinKey=0; S.cabinUnlocked=false; S.cabinDoorOpen=false; if(cabinBearRef&&cabinBearRef.alive){ const cbw=guardCircuit[0]; cabinBearRef.homeX=cbw.x; cabinBearRef.homeZ=cbw.z; if(dist(cabinBearRef.group.position.x,cabinBearRef.group.position.z,cbw.x,cbw.z)>20){ cabinBearRef.group.position.set(cbw.x,heightAt(cbw.x,cbw.z),cbw.z); } } }
       if(!S.bunkerKeyLooted){ S.inv.bunkerKey=0; S.bunkerUnlocked=false; S.bunkerDoorOpen=false; }
       if(CABIN.doorCol) CABIN.doorCol.mode=S.cabinDoorOpen?"disabled":"both";
       if(CABIN.doorPivot) CABIN.doorPivot.rotation.y=S.cabinDoorOpen?-1.65:0;
@@ -24756,6 +24870,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         a.group.rotation.z=(!a.alive&&a.carcass&&!a.looted)?Math.PI/2:0;
         a.group.position.set(clamp(v[2],-RADIUS+1,RADIUS-1),heightAt(v[2],v[3])+((!a.alive&&a.carcass)?.26*a.base:0),clamp(v[3],-RADIUS+1,RADIUS-1));
         resumeActor(a,d.extra?.animals?.[i]);
+        if(a.isCabinGuard){
+          const fallen=!a.alive&&a.carcass&&!a.glbActs?.death;
+          a.group.position.y=guardSurface(v[2],v[3])+(fallen ? .26*a.base:0);
+        }
         if(a.tame&&a.alive)a.group.position.y=Math.max(a.group.position.y,cabinFloorAt(v[2],v[3]));
       });
       for(let i=baseRoster;Array.isArray(d.sv)&&i<Math.min(baseRoster+2,d.sv.length);i++){
@@ -24779,6 +24897,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(!s.alive&&s.origCitadel)s.reclaimT=d.extra?.savages?.[i]?.[6]||600;
       });
       loadWorld(d);
+      // Preserve already opened chests and recover keys from pre-key saves.
+      const altarChest=CITADEL.altarCrate;
+      if(altarChest.opened||altarChest.left===0)S.altarUnlocked=true;
+      const chief=citadelBossRef;
+      if(chief&&!chief.alive&&!chief.carcass&&chiefHasKey()){
+        bundle(chief.x,chief.z,surfaceY(chief.x,chief.z),{citadelKey:1});
+      }
+      if(cabinBearRef.keyPendant)cabinBearRef.keyPendant.visible=!S.cabinKeyLooted;
       loadTower(d.platform);
       if(!Object.hasOwn(saved,"compass")){
         if(S.bunkerLooted||S.flashlight||d.wp)S.compass=true;
