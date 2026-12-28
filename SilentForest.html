@@ -6210,7 +6210,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
    ultra:{n:"Ultra",tier:3,dpr:2,shadow:coarse?2048:4096,shadows:true,exposure:1.01,fogK:.82,shDist:54,drawFar:3600,rt:true,aniso:16,texScale:1,texRes:2048,postFX:true}
   };
 
-  const DPAD_TOOLS=["axe","pick","knife","spear","bow","rod"];
+  const PRIZE_WEAPONS=["metalSword","doubleAxe"];
+  const DPAD_TOOLS=["axe","pick","knife","spear","bow","rod",...PRIZE_WEAPONS];
   const DPAD_DIRS=["up","right","down","left"];
   const DPAD_ARROWS={up:"↑",right:"→",down:"↓",left:"←"};
   const settings={muted:false,vol:1,sens:1,slot:1,diff:"normal",wins:0,mode:"classic",best:0,gfx:coarse?"medium":"ultra",gfxUltraV1:true,thirdPerson:true,fov:100,fov1p:100,fov3p:60,fov3pV2:true,autoDrs:coarse,showFps:false};
@@ -9790,11 +9791,11 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   const M_WSKIN=new THREE.MeshStandardMaterial({color:0x6b3f22,roughness:.76,metalness:.04});
   const M_CORK=new THREE.MeshStandardMaterial({color:0x9e754c,roughness:.88});
   function heldWeapon(){
-    return S.equip==="item"&&S.inv[S.heldItem]>0&&["metalSword","doubleAxe"].includes(S.heldItem)?S.heldItem:null;
+    return S.equip==="item"&&S.inv[S.heldItem]>0&&PRIZE_WEAPONS.includes(S.heldItem)?S.heldItem:null;
   }
   function makeHeldItem3D(kind){
     const g=new THREE.Group();
-    if(kind==="metalSword"||kind==="doubleAxe"){
+    if(PRIZE_WEAPONS.includes(kind)){
       const sword=kind==="metalSword";
       if(!sword&&citadelBossRef?.glb){
         const axe=citadelBossRef.glb.getObjectByName("2H_Axe")?.clone();
@@ -9921,7 +9922,12 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     for(const grp of targets){
       if(!grp) continue;
       while(grp.children.length) grp.remove(grp.children[0]);
-      if(key) grp.add(makeHeldItem3D(key));
+      if(key){
+        const item=makeHeldItem3D(key);
+        // Both axe models have a Y handle and X blades. Swing in the YZ plane.
+        if(key==="doubleAxe") item.rotation.y=Math.PI/2;
+        grp.add(item);
+      }
     }
   }
   function makeFlashlight3D(){
@@ -13668,7 +13674,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const hand=root.getObjectByName("mixamorigRightHand");
       if(hand){
         const sword=makeHeldItem3D("metalSword");
-        sword.position.y=.095;sword.rotation.x=Math.PI/2;
+        sword.position.y=.095;
+        // The Guardian's forward direction at contact is expressed in hand-local coordinates.
+        sword.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(.8,.48,.36));
         hand.add(sword);ent.prize=sword;
       }
     }
@@ -16247,8 +16255,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
 
   /* ---- Echipament ---- */
-  const EQ=["fist","axe","pick","knife","spear","bow","rod","torch"];
-  const EQN={fist:"Fist",axe:"Axe",pick:"Pickaxe",knife:"Knife",spear:"Spear",bow:"Bow",rod:"Fishing Rod",torch:"Torch"};
+  const EQ=["fist","axe","pick","knife","spear","bow","rod","torch",...PRIZE_WEAPONS];
+  const EQN={metalSword:"Metal Sword",doubleAxe:"Double Axe",fist:"Fist",axe:"Axe",pick:"Pickaxe",knife:"Knife",spear:"Spear",bow:"Bow",rod:"Fishing Rod",torch:"Torch"};
   const W_NAMES={
     axe:["","Stone Axe","Reinforced Axe","War Axe"],
     pick:["","Stone Pickaxe","Reinforced Pickaxe"],
@@ -16267,7 +16275,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   };
   const wTier=k=>(S.wTier&&S.wTier[k])||(S[k]?1:0);
   const wLabel=e=>e==="item"?(NAMES[S.heldItem]||S.heldItem||"Obiect"):(e==="axe"&&S.steelAxe?"Steel Axe":(W_NAMES[e]?(W_NAMES[e][wTier(e)]||EQN[e]):(EQN[e]||e)));
-  const has=e=>e==="fist"||(e==="axe"&&S.axe)||(e==="pick"&&S.pick)||(e==="knife"&&S.knife)||(e==="spear"&&S.spear)||(e==="bow"&&S.bow)||(e==="rod"&&S.rod)||(e==="torch"&&(S.inv.torch>0||S.torchT>0));
+  const has=e=>(PRIZE_WEAPONS.includes(e)&&S.inv[e]>0)||e==="fist"||(e==="axe"&&S.axe)||(e==="pick"&&S.pick)||(e==="knife"&&S.knife)||(e==="spear"&&S.spear)||(e==="bow"&&S.bow)||(e==="rod"&&S.rod)||(e==="torch"&&(S.inv.torch>0||S.torchT>0));
   function durPct(k){
     if(!S[k]||!S.dur||!S.durMax) return 0;
     const mx=S.durMax[k]||TOOL_DUR[k][wTier(k)]||25;
@@ -16291,7 +16299,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   let equipAnimT=0, vmSwayX=0, vmSwayY=0, blockBlend=0, consumeAnimT=0, landDip=0, landVel=0;
   function equip(e){
     if(!has(e)){ say("You don't have this item."); return; }
-    if(S.equip!==e) equipAnimT=0.28;
+    if((heldWeapon()||S.equip)!==e) equipAnimT=0.28;
+    if(PRIZE_WEAPONS.includes(e)) return holdFromInventory(e);
     S.equip=e; S.heldItem=null;
     if(e==="torch"&&S.torchT<=0){ S.inv.torch--; S.torchT=160; }
     Aud.craft();
@@ -16369,7 +16378,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     return false;
   }
   function cycleEquip(dir=1){
-    const i=EQ.indexOf(S.equip);
+    const i=EQ.indexOf(heldWeapon()||S.equip);
     for(let k=1;k<=EQ.length;k++){ const e=EQ[(i+k*dir+EQ.length*2)%EQ.length]; if(has(e)){ equip(e); return; } }
   }
   function quickEat(){
@@ -16415,7 +16424,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const id=S.dpad[dir];
     if(!id) return;
     if(has(id)){ equip(id); }
-    else { say(`You don't have ${WEAP_NAME[id]||id} yet.`,1600); }
+    else { say(`You don't have ${EQN[id]||id} yet.`,1600); }
   }
   function syncHotbarOrder(){
     if(!Array.isArray(S.hotbarOrder)) S.hotbarOrder=["fist"];
@@ -16441,13 +16450,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     say(`${DPAD_ARROWS[dir]} bound to ${wLabel(eqId)}!`,2200);
   }
   function renderHotbar(){
-    const order=syncHotbarOrder();
+    const order=syncHotbarOrder(), active=heldWeapon()||S.equip;
     const html=order.map((e,i)=>{
       const pct=TOOL_DUR[e]&&S[e]?durPct(e):null;
       const x=e==="bow"?`${S.inv.arrow}${S.inv.parrow?"+"+S.inv.parrow+"☠":""} arr.`:e==="torch"?
         (S.torchT>0&&S.equip==="torch"?Math.ceil(S.torchT)+"s":S.inv.torch+" pcs"):e==="flashlight"?(S.flashOn?"ON":"OFF"):(pct!==null?pct+"%":"");
       const durBar=pct!==null?`<div class="dur-bar" style="width:100%"><div class="dur-fill ${pct<=25?"low":pct<=55?"mid":""}" style="width:${pct}%"></div></div>`:"";
-      return `<div class="hb ${S.equip===e?"on":""}" data-eq="${e}"><div class="hb-top"><i>${i+1}</i>${dpadBadgeFor(e)}</div><div class="hb-lbl">${wLabel(e)}</div><small>${x}</small>${durBar}</div>`;
+      return `<div class="hb ${active===e?"on":""}" data-eq="${e}"><div class="hb-top"><i>${(i+1)%10}</i>${dpadBadgeFor(e)}</div><div class="hb-lbl">${wLabel(e)}</div><small>${x}</small>${durBar}</div>`;
     }).join("");
     if(html!==hbSig){ hbSig=html; hotbarEl.innerHTML=html; }
   }
@@ -16516,8 +16525,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   const NAMES={metalSword:"Guardian’s Metal Sword",doubleAxe:"Chieftain’s Double Axe",wood:"Wood",stone:"Stone",berry:"Berries",mush:"Mushrooms",raw:"Raw Meat",cooked:"Cooked Meat",dried:"Dried Meat",fish:"Raw Fish",cookedFish:"Roasted Fish",driedFish:"Dried Fish",rod:"Fishing Rod",
     arrow:"Arrows",parrow:"Poison Arrows",farrow:"Fire Arrows",torch:"Torches",bone:"Bones",hide:"Hide",fur:"Fur",herb:"Herbs",toxic:"Red Mushrooms",bandage:"Bandages",radio:"Radio Parts",waterskin:"Leather Waterskin",cabinKey:"Cabin Key",bunkerKey:"Bunker Key",citadelKey:"Citadel Key",steelAxeItem:"Steel Axe",compassItem:"Field compass",flashlightItem:"Tactical Flashlight"};
   const ITEM_DESC={
-    metalSword:"The Guardian’s metal sword. Second strongest melee weapon. Equip to slash or block.",
-    doubleAxe:"The Chieftain’s double-bladed axe. Strongest weapon. Kills an archer in one hit.",
+    metalSword:"The Guardian’s metal sword. Deals 10% more damage than the Steel Axe. Equip to slash or block.",
+    doubleAxe:"The Chieftain’s double-bladed axe. Deals 20% more damage than the Steel Axe.",
     wood:"Basic material from trees and branches. Used for campfires, shelters, tools, weapons, and structures.",
     stone:"Hard stone from rocks and boulders. Essential for axes, pickaxes, knives, spears, arrows, and cauldrons.",
     berry:"Fresh wild berries. Edible right away: +12 hunger, +8 thirst. Easy to forage from bushes.",
@@ -19730,9 +19739,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const spT=wTier("spear"), axT=wTier("axe"), knT=wTier("knife");
     const reach=S.equip==="spear"?(3.4+spT*.36):2.8, fl=lvl("fight");
     const prize=heldWeapon();
-    const baseDmg=prize==="doubleAxe"?20:prize==="metalSword"?14:S.equip==="spear"?([0,2.1,3.4,5.2][spT]||2):S.equip==="axe"?([0,1.6,2.6,4.2][axT]||1.5):S.equip==="knife"?([0,1.5,2.4][knT]||1.4):S.equip==="pick"?1.5:1;
+    const prizeMultiplier=prize==="doubleAxe"?1.2:prize==="metalSword"?1.1:1;
+    const steelAxeDamage=4.2;
+    const baseDmg=prize?steelAxeDamage:S.equip==="spear"?([0,2.1,3.4,5.2][spT]||2):S.equip==="axe"?([0,1.6,2.6,steelAxeDamage][axT]||1.5):S.equip==="knife"?([0,1.5,2.4][knT]||1.4):S.equip==="pick"?1.5:1;
     let dmg=baseDmg*(1+(fl-1)*.15);
-    const crit=Math.random()<.05+.05*(fl-1)+(S.equip==="axe"&&axT>=3?.15:0); if(crit) dmg*=2;
+    const crit=Math.random()<.05+.05*(fl-1)+((prize||(S.equip==="axe"&&axT>=3)) ? .15 : 0); if(crit) dmg*=2;
     let bestAnim=null, bestAnimD=99;
     for(const a of animals){
       if(!a.alive||a.tame) continue;
@@ -19745,7 +19756,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(bestAnim){
       const a=bestAnim, ax=a.group.position.x, az=a.group.position.z, d=bestAnimD;
-      let dd=dmg;
+      let dd=dmg*prizeMultiplier;
       if(S.crouch&&!a.chase){ dd*=3; S.stats.sneak++; say("Stealth Attack!",1000); }
       else if(crit) say("Critical Hit!",900);
       if(a.kind!=="bear"){
@@ -19769,10 +19780,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(bestSav){
       const s=bestSav;
-      let dd=dmg+1;
+      let dd=(dmg+1)*prizeMultiplier;
       if(S.crouch&&!s.chase){ dd*=3; S.stats.sneak++; say("Stealth Attack!",1000); }
       else if(crit) say("Critical Hit!",900);
-      if(prize==="doubleAxe"&&s.role==="archer")dd=Math.max(dd,s.hp);
       damageSavage(s,dd,"melee",prize||S.equip);
       if(TOOL_DUR[S.equip]) wearTool(S.equip,1);
       return;
@@ -25736,7 +25746,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     else if(e.code==="KeyL"){ if(S.flashlight){ S.flashOn=!S.flashOn; Aud.craft(); say(S.flashOn?"Tactical Flashlight: ON":"Tactical Flashlight: OFF",1600); } else say("You don't have the Tactical Flashlight yet (search the underground Bunker).",2200); }
     else if(e.code==="KeyZ"||(e.code==="ControlLeft"&&!S.swimming)) toggleCrouch();
     else if(e.code==="KeyB") cycleBuild();
-    else if(/^Digit[1-9]$/.test(e.code)){ const o=syncHotbarOrder(), idx=+e.code.slice(5)-1; if(o[idx]) equip(o[idx]); }
+    else if(/^Digit[0-9]$/.test(e.code)){ const o=syncHotbarOrder(), idx=(+e.code.slice(5)+9)%10; if(o[idx]) equip(o[idx]); }
   });
   addEventListener("keyup",e=>{ keys[e.code]=false; if(e.code==="KeyE") interactHeld=false; });
   addEventListener("blur",()=>{ for(const k in keys) keys[k]=false; interactHeld=false; });
@@ -25939,12 +25949,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     for(const dir of DPAD_DIRS){
       const down=gpBtn(gp,dpadButtons[dir]),press=dpadPress[dir];
       if(!press){
-        if(down)dpadPress[dir]={start:now,weapon:S.equip,done:false};
+        if(down)dpadPress[dir]={start:now,weapon:heldWeapon()||S.equip,done:false};
         continue;
       }
       if(!press.done&&now-press.start>=450){
         press.done=true;
-        if(press.weapon===S.equip)bindDpadQuick(dir,press.weapon);
+        if(press.weapon===(heldWeapon()||S.equip))bindDpadQuick(dir,press.weapon);
       }
       if(!down){
         if(!press.done)useDpadSlot(dir);
