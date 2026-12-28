@@ -9846,6 +9846,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const [rx,rz]=resolveSolidCollisions(nx,nz,rad,false);
     return { x:rx, z:rz };
   }
+  let godMode=false;
   function resolveSolidCollisions(x,z,r,isNPC,skipEntities){
     const _passes=isNPC?1:2;
     for(let pass=0;pass<_passes;pass++){
@@ -9887,7 +9888,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           z=b.z-lx*b.sin+lz*b.cos;
         }
       }
-      if(!skipEntities){
+      if(!skipEntities&&!godMode){
       if(!isNPC){
         if(typeof savages!=="undefined"){
           for(const s of savages){
@@ -14736,8 +14737,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     _lastSayTxt=t; _lastSayAt=nowS;
     message.textContent=t; message.style.display="block"; msgTimer=ms/1000;
   }
-  function makeNoise(x,z,v){ noise=Math.max(noise,v); noiseX=x; noiseZ=z; }
-  let godMode=false;
+  function makeNoise(x,z,v){ if(godMode)return; noise=Math.max(noise,v); noiseX=x; noiseZ=z; }
   let devRevealMap=false;
   let devFly=false;
   let devFreezeTime=false;
@@ -14853,8 +14853,21 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     syncDevBadge();
     if(godMode){
       S.hp=100; S.hunger=100; S.thirst=100; S.warm=100; S.oxygen=100; S.stam=150; S.mind=100; S.bleed=0;
-      savages.forEach(s=>{ s.aggro=s.combatUntil=0; s.chase=false; });
-      animals.forEach(a=>{ a.rage=a.combatUntil=0; a.chase=false; });
+      noise=0;
+      savages.forEach(s=>{
+        s.aggro=s.combatUntil=s.investigateT=s.huntT=s.provokedT=s.waterFleeT=s.fireStalkT=0;
+        s.chase=s.wasChasing=false;
+        s.chargeT=s.slamWindup=0;
+        s.lastSeenX=s.lastSeenZ=null;
+        if(!s.inCitadel&&!s.patrol) s.tt=0;
+      });
+      animals.forEach(a=>{
+        if(a.tame)return;
+        a.rage=a.combatUntil=a.flee=a.fleeT=a.waterFleeT=a.chargeT=0;
+        a.roarT=a.telegraphT=a.slamWindT=0;
+        a.chase=a.warned=a.roared=false;
+        a.aiState="Idle";
+      });
       say("⚡ GOD MODE ENABLED — invulnerable, enemies ignore you (P / F2).",3800);
     } else {
       say("God Mode disabled.",2400);
@@ -18825,13 +18838,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(src!=="fire"){
       const _pInWater=S.swimming||heightAt(S.px,S.pz)<-0.60;
-      if(!a.tame && src==="bow" && (_pInWater || S.climbed || (a.waterFleeT||0)>0 || (a.waterRetreatT||0)>0)){
+      if(godMode){ a.rage=0; }
+      else if(!a.tame && src==="bow" && (_pInWater || S.climbed || (a.waterFleeT||0)>0 || (a.waterRetreatT||0)>0)){
         a.waterFleeT=9.0; a.pursuing=false; a.returningHome=true; a.rage=0;
       } else {
         a.rage=16;
         if(a.isCabinGuard && !_pInWater){ a.pursuing=true; a.returningHome=false; }
       }
-      if(a.kind==="deer"||a.kind==="goat"||a.kind==="rabbit") a.fleeT=10;
+      if(!godMode&&(a.kind==="deer"||a.kind==="goat"||a.kind==="rabbit")) a.fleeT=10;
       Aud.hit();
       spawnBlood(a.group.position.x,a.group.position.y+.75*a.base,a.group.position.z,14);
     }
@@ -18875,7 +18889,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     s.hp-=dmg; s.hurt=.25; s.flinchT=src==="pet"?.10:.28; s.aiState="Alert";
     if(src!=="fire"){
       const _pInWater=S.swimming||heightAt(S.px,S.pz)<-0.60;
-      if(src==="bow" && _pInWater && s.role!=="archer"&&s.role!=="boss"&&s.role!=="bunkerBoss" && s.perchY==null){
+      if(godMode){ s.aggro=0; }
+      else if(src==="bow" && _pInWater && s.role!=="archer"&&s.role!=="boss"&&s.role!=="bunkerBoss" && s.perchY==null){
         s.waterFleeT=8.5; s.aggro=0; s.investigateT=0;
       } else {
         s.aggro=Math.max(s.aggro,16); s.provokedT=18; s.lastSeenX=S.px; s.lastSeenZ=S.pz; s.investigateT=12; alertSavageSquad(s,S.px,S.pz,26);
@@ -19356,7 +19371,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const inland=x*x+z*z>(RADIUS-5)**2&&u*u+v*v<x*x+z*z;
         if(!(inland||startDeep&&surfaceY(u,v)>dry)||!clearOfSolids(u,v,r))return false;
       }
-      if(!skipPlayer&&!S.climbed&&!climbState&&(u-S.px)**2+(v-S.pz)**2<(r+.42)**2&&
+      if(!skipPlayer&&!godMode&&!S.climbed&&!climbState&&(u-S.px)**2+(v-S.pz)**2<(r+.42)**2&&
          (u-S.px)**2+(v-S.pz)**2<=(x-S.px)**2+(z-S.pz)**2)return false;
       if(!e.burning)for(const f of fires){
         if(f.life<=0)continue;
@@ -19483,7 +19498,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     const flinchPitch=ent.flinchT>0?(-0.22*Math.sin((ent.flinchT/0.28)*Math.PI)):0;
     const flinchRoll=ent.flinchT>0?(0.14*Math.sin(ent.flinchT*42)):0;
-    const grazePitch=(!isSavage && (ent.kind==="deer"||ent.kind==="goat") && ent.aiState==="Idle" && Math.sin(elapsed*0.45+(ent.homeZ||0))>0.35)?0.24:0;
+    const grazePitch=(!isSavage && ent.kind==="deer" && ent.aiState==="Idle" && Math.sin(elapsed*0.45+(ent.homeZ||0))>0.35)?0.24:0;
     const eatPitch=(!isSavage && ent.eatBaitT>0)?(0.24+Math.sin(elapsed*11)*0.07):0;
     const spP=ent._slopePitch||0, spR=ent._slopeRoll||0;
     if(ent.glb){
@@ -19539,7 +19554,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const reach=heavy?2.72:2.05;
     if((p.x-x)**2+(p.z-z)**2>reach*reach||Math.abs(e.group.position.y-p.y)>1.7||!clearPath(x,z,p.x,p.z,.06))return;
     e.dogCD=heavy?2.35:2.8;e.atkAnimT=Math.max(e.atkAnimT||0,.43);
-    if(e.role){e.aggro=Math.max(e.aggro,9);e.provokedT=9;e.lastSeenX=S.px;e.lastSeenZ=S.pz;e.investigateT=10;}
+    if(e.role&&!godMode){e.aggro=Math.max(e.aggro,9);e.provokedT=9;e.lastSeenX=S.px;e.lastSeenZ=S.pz;e.investigateT=10;}
     markCombat(e);
     hitFang(w,x,z,(heavy?17:e.role==="brute"?13:9)*DIFFS[S.diff].dmg);
   }
@@ -19639,8 +19654,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(dist(s.x,s.z,tx,tz)<1.35){
       s.stage++;s.route=null;
       if(s.stage>1){
-        s.recaptureMarch=false;s.huntT=65;s.aggro=65;s.provokedT=40;
-        s.lastSeenX=S.px;s.lastSeenZ=S.pz;s.investigateT=60;s._losT=0;
+        s.recaptureMarch=false;
+        if(!godMode){
+          s.huntT=65;s.aggro=65;s.provokedT=40;
+          s.lastSeenX=S.px;s.lastSeenZ=S.pz;s.investigateT=60;s._losT=0;
+        }
       }
     }
     const p=waypointFor(s,s.x,s.z,tx,tz,.54,dt);
@@ -19688,6 +19706,38 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           }
         }
   }
+  function poseGoat(a,groundY,dt,actualSpd){
+    const g=a.group, weight=clamp(a.animSpd/1.1,0,1);
+    const run=clamp((a.animSpd-1.6)/4.6,0,1);
+    const stride=1.02+1.6*run, stance=.61-.30*run;
+    a.phase=(a.phase+actualSpd*dt*2*Math.PI/(stride*a.base))%(2*Math.PI);
+    const cycle=a.phase/(2*Math.PI);
+    const sway=Math.sin(a.phase), bounce=Math.cos(2*a.phase);
+    const rise=weight*(-.06-.06*run+.014*bounce+.075*run*sway);
+    g.position.y=groundY+a.base*rise;
+    applyLayeredEntityPose(a,dt,false);
+    const pitch=weight*(.018*bounce+.085*run*Math.cos(a.phase));
+    g.rotation.x+=pitch;
+    g.rotation.z+=.025*weight*sway*(1-run);
+    const graze=a.aiState==="Idle"?clamp((Math.sin(elapsed*.45+a.homeZ)-.25)*2,0,1):0;
+    a.graze=(a.graze||0)+(graze-(a.graze||0))*Math.min(1,dt*5);
+    a.headGroup.rotation.x=.55*a.graze-pitch+.028*weight*Math.sin(2*a.phase-.6);
+    // Four separate footfalls at a walk, paired fore/hind beats at a gallop.
+    for(let i=0;i<4;i++){
+      const leg=a.legs[i], front=i<2;
+      const offset=(front?0:.25+.25*run)+(i%2)*(.5-.42*run);
+      const t=(cycle+offset)%1;
+      const swing=clamp((t-stance)/(1-stance),0,1);
+      // Move back at ground speed during stance, then lift and reach forward.
+      const reach=stride*(stance*.5-t+swing*swing*(3-2*swing))*weight;
+      const lift=(.115+.10*run)*Math.sin(Math.PI*swing)**2*weight;
+      const drop=.72+rise-lift-pitch*leg.position.z;
+      const bend=Math.acos(clamp(Math.hypot(drop,reach)/.72,0,1))*(front?1:-1);
+      leg.rotation.x=-Math.atan2(reach,drop)-bend;
+      leg.userData.knee.rotation.x=2*bend;
+    }
+  }
+
   function updateAnimals(dt,night,sheltered){
     const D=DIFFS[S.diff]||DIFFS.normal;
     const aggM=D.aggro*(S.crouch?.5:1)*(S.blood?1.6:1)*(1-S.fog*.4);
@@ -19700,11 +19750,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       let dt=step;
       if(!a.alive){ if(a.burnFlame) a.burnFlame.visible=false; a.burning=false; tickBody(a,dt); continue; }
       const g=a.group, ax=g.position.x, az=g.position.z;
-      const d=dist(ax,az,S.px,S.pz);
+      // Rendering still uses camera distance when wildlife cannot perceive the player.
+      const viewD=dist(ax,az,S.px,S.pz);
+      const d=godMode&&!a.tame?Infinity:viewD;
       const openReach=d>5.5||clearPath(ax,az,S.px,S.pz,.08);
       const groundContact=openReach&&Math.abs(S.py-a.group.position.y)<1.6;
-      g.visible=!S.inBunker&&(a.tame||d<(a.isCabinGuard||a.kind==="bear"?140:a.kind==="rabbit"?70:a.kind==="goat"?90:100));
-      if(!g.visible&&d>110&&!a.rage&&!a.chase&&!a.tame&&!a.burning&&!a.fireVisT&&!a.isCabinGuard){
+      g.visible=!S.inBunker&&(a.tame||viewD<(a.isCabinGuard||a.kind==="bear"?140:a.kind==="rabbit"?70:a.kind==="goat"?90:100));
+      if(!g.visible&&viewD>110&&!a.rage&&!a.chase&&!a.tame&&!a.burning&&!a.fireVisT&&!a.isCabinGuard){
         dt+=a._aiDt||0;if(dt<.12){a._aiDt=dt;continue;}
       }else dt+=a._aiDt||0;
       a._aiDt=0;
@@ -19772,18 +19824,18 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             }
           }
         }
-        else if(a.waterFleeT>0){ dx=ax-S.px; dz=az-S.pz; sp=6.8; busy=true; }
+        else if(!godMode&&a.waterFleeT>0){ dx=ax-S.px; dz=az-S.pz; sp=6.8; busy=true; }
         else if(playerInWater && !godMode && (a.rage>0 || d<18)){
           dx=S.px-ax; dz=S.pz-az;
           sp=(d>5.5&&heightAt(ax+dx/(d||1)*1.4,az+dz/(d||1)*1.4)>-0.50)?3.6:0; busy=true;
         }
-        else if(a.flee>0){ dx=ax-S.px; dz=az-S.pz; sp=6.8; busy=true; }
+        else if(!godMode&&a.flee>0){ dx=ax-S.px; dz=az-S.pz; sp=6.8; busy=true; }
         else if(nf){ dx=ax-nf.x; dz=az-nf.z; sp=4.2; busy=true; }
         else if(a.hp<a.max*.32&&!packNear&&d<24){ dx=ax-S.px; dz=az-S.pz; sp=6.4; busy=true; }
         else if(!godMode&&(d<aggro||a.rage>0)&&!S.climbed){
           busy=true; a.chase=true;
           if(!a.packAlerted){
-            a.packAlerted=true;
+            a.packAlerted=true; a.rage=Math.max(a.rage,14);
             for(const o of animals){ if(o!==a&&o.alive&&!o.tame&&o.kind==="wolf"&&dist(o.group.position.x,o.group.position.z,ax,az)<36) o.rage=Math.max(o.rage,14); }
           }
           const toPx=S.px-ax, toPz=S.pz-az, toL=Math.hypot(toPx,toPz)||1;
@@ -19801,7 +19853,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             }
           } else {
             const flk=packNear?a.flankSign*.58:a.flankSign*.28;
-            dx=ux+perpX*flk; dz=uz+perpZ*flk; sp=d<6?5.8:5.1;
+            dx=ux+perpX*flk; dz=uz+perpZ*flk; sp=d<6?13.5:12.8;
           }
           if(night&&d<26&&wolfWarn<=0){ say("A wolf pack is circling you..."); Aud.howl(.8,a); wolfWarn=25; }
         } else { a.packAlerted=false; }
@@ -19820,7 +19872,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(a.pursuing && (dCabinHome>=165 || (d>58 && a.rage<=0) || godMode)){
           a.pursuing=false; a.rage=0; a.roared=false; a.returningHome=true;
         }
-        if(a.waterFleeT>0){
+        if(!godMode&&a.waterFleeT>0){
           dx=ax-S.px; dz=az-S.pz; sp=6.8; busy=true; a.roared=false; a.aiState="Flee";
         } else if(playerInWater && (a.pursuing || a.rage>0 || d<22) && !godMode){
           dx=S.px-ax; dz=S.pz-az;
@@ -19839,7 +19891,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         } else if(!godMode&&(d<ag||a.rage>0||a.pursuing)&&!S.climbed){
           if(a.isCabinGuard){ a.pursuing=true; a.returningHome=false; }
           busy=true; a.chase=true;
-          if(!a.roared){ a.roared=true; a.roarT=0.85; a.aiState="Telegraph"; Aud.roar(a); shake=Math.min(1,shake+.55); say("The brown bear rears up and roars!",2800); }
+          if(!a.roared){ a.rage=Math.max(a.rage,14); a.roared=true; a.roarT=0.85; a.aiState="Telegraph"; Aud.roar(a); shake=Math.min(1,shake+.55); say("The brown bear rears up and roars!",2800); }
           const ux=(S.px-ax)/(d||1), uz=(S.pz-az)/(d||1);
           if(a.roarT>0){
             dx=ux; dz=uz; sp=0; a.aiState="Telegraph";
@@ -19862,10 +19914,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               a.cooldown=isPhase2?1.25:1.65; a.recoverT=0.58; a.atkAnimT=0.72;
             }
           } else if(a.chargeT>0){
-            dx=a.cDx||ux; dz=a.cDz||uz; sp=isPhase2?8.1:7.2; a.aiState="Attack";
+            dx=a.cDx; dz=a.cDz; sp=isPhase2?15:14; a.aiState="Attack";
             if(groundContact&&d<2.9){
               hurt((isPhase2?30:22)*D.dmg,"Trampled by the charging brown bear!");
               shake=1; a.chargeT=0; a.recoverT=0.95; a.cooldown=1.6; a.atkAnimT=0.65;
+            } else if(a.chargeT<.15 && d<16 && dx*ux+dz*uz>.98 && dx*playerVx+dz*playerVz>6){
+              // Keep closing on a fleeing target without steering a committed charge.
+              a.chargeT=.15;
             } else if(a.chargeT<=dt*1.5){ a.recoverT=0.85; }
           } else if(openReach&&isPhase2 && a.slamCd<=0 && d<5.4 && d>1.2){
             a.slamWindT=0.65; dx=ux; dz=uz; sp=0; a.aiState="Telegraph"; Aud.growl(a);
@@ -19876,11 +19931,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             if(a.cooldown<=0){ a.telegraphT=0.46; a.aiState="Telegraph"; Aud.growl(a); }
             else a.aiState="Recover";
           } else if(d>7.2 && d<15.5 && a.cooldown<=0){
-            a.cDx=ux; a.cDz=uz; a.chargeT=1.1; a.cooldown=3.6; a.aiState="Attack"; Aud.roar(a); dx=ux; dz=uz; sp=isPhase2?8.1:7.2;
+            a.cDx=ux; a.cDz=uz; a.chargeT=1.1; a.cooldown=3.6; a.aiState="Attack"; Aud.roar(a); dx=ux; dz=uz; sp=isPhase2?15:14;
           } else {
-            const flk=a.cooldown>0?0.65:0.18;
+            const flk=ux*playerVx+uz*playerVz>6?0:(a.cooldown>0?0.65:0.18);
             dx=ux+(-uz)*flk; dz=uz+ux*flk;
-            sp=isPhase2?(d<10?7.0:6.3):(d<9?6.0:5.3);
+            sp=isPhase2?13.8:12.6;
             a.aiState=a.cooldown>0?"Stalk":"Chase";
           }
         } else if(d<warnAg&&!S.climbed){
@@ -19890,11 +19945,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         } else { a.returningHome=false; a.roared=false; a.warned=false; a.aiState=busy?"Patrol":"Idle"; }
         if(a.chase||inCombat(a)) bossRef=a;
       } else if(a.burning){
-        const fx0=nf?nf.x:S.px, fz0=nf?nf.z:S.pz;
+        const fx0=nf?nf.x:godMode?ax:S.px, fz0=nf?nf.z:godMode?az:S.pz;
         dx=ax-fx0+Math.sin(elapsed*4+a.homeX)*3; dz=az-fz0+Math.cos(elapsed*4+a.homeZ)*3; sp=6.4; busy=true;
       } else if(a.kind==="boar"){
         a.chargeT=Math.max(0,(a.chargeT||0)-dt);
-        if(a.waterFleeT>0){ dx=ax-S.px; dz=az-S.pz; sp=6.8; busy=true; a.chargeT=0; }
+        if(!godMode&&a.waterFleeT>0){ dx=ax-S.px; dz=az-S.pz; sp=6.8; busy=true; a.chargeT=0; }
         else if(playerInWater && !godMode && (a.rage>0 || d<16)){
           dx=S.px-ax; dz=S.pz-az; a.chargeT=0;
           sp=(d>5.5&&heightAt(ax+dx/(d||1)*1.4,az+dz/(d||1)*1.4)>-0.50)?3.4:0; busy=true;
@@ -19905,13 +19960,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           if(!godMode&&a.rage>0&&!S.climbed){
             busy=true; a.chase=true;
             if(a.chargeT>0){
-              dx=a.cDx; dz=a.cDz; sp=7.8;
+              dx=a.cDx; dz=a.cDz; sp=13.5;
             } else if(d>4.5&&d<11&&a.cooldown<=0){
               const l=Math.hypot(S.px-ax,S.pz-az)||1;
               a.cDx=(S.px-ax)/l; a.cDz=(S.pz-az)/l; a.chargeT=.95; Aud.growl(a);
-              dx=a.cDx; dz=a.cDz; sp=7.8;
+              dx=a.cDx; dz=a.cDz; sp=13.5;
             } else {
-              dx=S.px-ax; dz=S.pz-az; sp=5.8;
+              dx=S.px-ax; dz=S.pz-az; sp=11.8;
             }
             if(sheltered&&d<3.6){ sp=0; a.chargeT=0; }
             else if(openReach&&d<2.25){
@@ -19931,7 +19986,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
         if(nf){ dx=ax-nf.x; dz=az-nf.z; sp=6.8; busy=true; }
         else if(torchOn&&d<13){ dx=ax-S.px; dz=az-S.pz; sp=6.6; busy=true; }
-        else if((a.fleeT>0||d<(S.crouch?7.0:19))&&!S.climbed){
+        else if(!godMode&&(a.fleeT>0||d<(S.crouch?7.0:19))&&!S.climbed){
           dx=ax-S.px+Math.sin(elapsed*1.8+a.homeX)*2.2;
           dz=az-S.pz+Math.cos(elapsed*1.8+a.homeZ)*2.2;
           sp=a.fleeT>0?7.6:6.6; busy=true;
@@ -19947,7 +20002,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
         if(nf){ dx=ax-nf.x; dz=az-nf.z; sp=6.2; busy=true; }
         else if(torchOn&&d<11){ dx=ax-S.px; dz=az-S.pz; sp=6.0; busy=true; }
-        else if((a.fleeT>0||d<(S.crouch?6.0:14))&&!S.climbed){
+        else if(!godMode&&(a.fleeT>0||d<(S.crouch?6.0:14))&&!S.climbed){
           dx=ax-S.px+Math.sin(elapsed*2.1+a.homeX)*2.4;
           dz=az-S.pz+Math.cos(elapsed*2.1+a.homeZ)*2.4;
           sp=a.fleeT>0?6.8:5.8; busy=true;
@@ -19959,7 +20014,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(spooked&&a.fleeT<=0&&!S.climbed) a.fleeT=4.6;
         if(nf){ dx=ax-nf.x; dz=az-nf.z; sp=7.4; busy=true; }
         else if(torchOn&&d<11){ dx=ax-S.px; dz=az-S.pz; sp=7.4; busy=true; }
-        else if((a.fleeT>0||d<(S.crouch?6.5:16))&&!S.climbed){
+        else if(!godMode&&(a.fleeT>0||d<(S.crouch?6.5:16))&&!S.climbed){
           dx=ax-S.px+Math.sin(elapsed*3.8+a.homeX)*3.2;
           dz=az-S.pz+Math.cos(elapsed*3.8+a.homeZ)*3.2;
           sp=a.fleeT>0?8.4:7.2; busy=true;
@@ -19985,6 +20040,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(p){dx=p.x-ax;dz=p.z-az;}
         else if(!a.chargeT)[dx,dz]=computeContextSteering(a,ax,az,dx,dz,radius,3.8);
       }
+      if(a.kind==="goat"){
+        a._yawVel=0;
+        if(sp>0){
+          // Turn into the step instead of sliding sideways on a new heading.
+          const heading=Math.atan2(dx,dz);
+          const yaw=smoothTurnYaw(g.rotation.y,heading,6.4,dt);
+          const alignment=Math.cos(yaw-heading);
+          sp*=clamp(alignment,.12,1);
+          dx=Math.sin(yaw); dz=Math.cos(yaw);
+        }
+      }
       if(Math.hypot(dx,dz)>.001){
         if(sp>0){
           [g.position.x,g.position.z]=moveOnGround(a,ax,az,dx,dz,sp,dt,radius);
@@ -20000,17 +20066,20 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       a.animSpd=(a.animSpd||0)+(actualSpd-(a.animSpd||0))*Math.min(1,dt*8);
       const runK=clamp(a.animSpd/5.5,0,1);
       const groundY=Math.max(heightAt(g.position.x,g.position.z),a.tame?cabinFloorAt(g.position.x,g.position.z):-999);
-      a.phase+=a.animSpd*dt*(1.35/a.base);
-      if(!a.aiState) a.aiState=a.chase?"Chase":(a.flee>0||a.fleeT>0||a.waterFleeT>0?"Flee":(sp>0.1?"Patrol":"Idle"));
+      if(a.kind!=="goat") a.phase+=a.animSpd*dt*(1.35/a.base);
+      if(!a.tame&&a.kind!=="bear"){
+        const fleeing=nf||a.flee>0||a.fleeT>0||a.waterFleeT>0;
+        a.aiState=a.chase?"Chase":fleeing?"Flee":sp>.1?"Patrol":"Idle";
+      }
       if(a.animSpd<0.15&&!a.chase&&a.aiState==="Patrol") a.aiState="Idle";
       if(!g.visible){g.position.y=groundY;continue;}
       if(a.tame&&cabinFloorAt(g.position.x,g.position.z)>-900){a._slopePitch=a._slopeRoll=0;}else
       alignQuadrupedToSlope(a, dt);
       if(a.glb){
-        const wantSh=!S.inBunker&&d<52;
+        const wantSh=!S.inBunker&&viewD<52;
         if(a._shOn!==wantSh){ a._shOn=wantSh; a.glb.traverse(o=>{ if(o.isMesh) o.castShadow=wantSh; }); }
         g.position.y=groundY;
-        updateRiggedAnim(a, dt, a.kind==="wolf"?Math.min(actualSpd,9):a.animSpd, false);
+        updateRiggedAnim(a, dt, a.kind==="wolf"?actualSpd:a.animSpd, false);
         applyLayeredEntityPose(a, dt, false);
         if(a.collar&&a.collar.visible){
           if(a.neckBone){
@@ -20028,21 +20097,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         applyLayeredEntityPose(a, dt, false);
         g.rotation.x+=a.animSpd>0.15?Math.cos(a.phase*1.15)*0.22*Math.min(1,a.animSpd/3.5):0;
       } else if(a.kind==="goat"){
-        /* Animație de alergare/galop naturală cu arc și îndoire de genunchi pentru capră */
-        const gRun=clamp(a.animSpd/4.5,0,1);
-        const boundBob=a.animSpd>0.15?Math.abs(Math.sin(a.phase*1.05))*(0.03+0.11*gRun):0;
-        g.position.y=groundY+boundBob;
-        applyLayeredEntityPose(a, dt, false);
-        g.rotation.x+=a.animSpd>0.15?Math.cos(a.phase*1.05)*(0.03+0.09*gRun):0;
+        poseGoat(a,groundY,dt,actualSpd);
       } else {
         const strideBob=Math.max(0,Math.sin(a.phase))*0.045*runK;
         g.position.y=groundY+strideBob;
         applyLayeredEntityPose(a, dt, false);
         g.rotation.x+=Math.sin(a.phase)*0.045*runK;
       }
-      if(a.headGroup){
+      if(a.headGroup&&a.kind!=="goat"){
         if(a.kind==="rabbit") a.headGroup.rotation.x=-Math.sin(a.phase*1.15)*0.12*runK;
-        else if(a.kind==="goat") a.headGroup.rotation.x=-Math.sin(a.phase*1.05)*0.10*runK;
         else a.headGroup.rotation.x=-Math.sin(a.phase)*0.04*runK;
       }
       if(a.kind==="rabbit"){
@@ -20055,21 +20118,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             l.userData.knee.rotation.x+=(kTarget-l.userData.knee.rotation.x)*Math.min(1,dt*18);
           }
         });
-      } else if(a.kind==="goat"){
-        const gRun=clamp(a.animSpd/4.5,0,1);
-        const gOff=gRun>0.35?[0,0.55,Math.PI,Math.PI+0.55]:[0,Math.PI,Math.PI,0];
-        const swingAmp=clamp(a.animSpd*0.14,0,0.82);
-        a.legs.forEach((l,i)=>{
-          const ph=a.phase*1.05+gOff[i%4];
-          const s=Math.sin(ph), c=Math.cos(ph);
-          const targetRot=a.animSpd>0.12?s*swingAmp:0;
-          l.rotation.x+=(targetRot-l.rotation.x)*Math.min(1,dt*16);
-          if(l.userData.knee){
-            const bend=a.animSpd>0.12?Math.max(0,c)*(0.28+0.48*gRun)*(i<2?1:-0.68):0;
-            l.userData.knee.rotation.x+=(bend-l.userData.knee.rotation.x)*Math.min(1,dt*16);
-          }
-        });
-      } else {
+      } else if(a.kind!=="goat"){
         const gallopOff=runK>0.45?[0,0.45,Math.PI,Math.PI+0.45]:[0,Math.PI,Math.PI,0];
         const swingAmp=clamp(a.animSpd*0.11,0,0.58);
         a.legs.forEach((l,i)=>{
@@ -20110,7 +20159,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           w.fleeX=CITADEL.x+Math.sin(awayA)*(CITADEL.r-3.5);
           w.fleeZ=CITADEL.z+Math.cos(awayA)*(CITADEL.r-3.5);
         }
-      } else if(w.fleeing&&dPl>26){
+      } else if(w.fleeing&&(godMode||dPl>26)){
         w.fleeing=false;
       }
       let dx=0, dz=0, sp=0, lookX=w.x, lookZ=w.z+1;
@@ -20200,7 +20249,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     /* Noaptea 1: max 3 inamici din 100m; de la noaptea 2+ raza și numărul cresc progresiv (+25m și +1 inamic/noapte) */
     const nightEsc=getNightEscalation();
     const nightHunterSet=new Set();
-    if(night){
+    if(!godMode&&night){
       const cand=savages.filter(sv=>sv.alive&&!sv.inCitadel&&!sv.patrol&&sv.perchY==null&&!(sv.fireBoredT>0)&&dist(sv.x,sv.z,S.px,S.pz)<=nightEsc.range)
         .sort((a,b)=>dist(a.x,a.z,S.px,S.pz)-dist(b.x,b.z,S.px,S.pz));
       for(let i=0;i<Math.min(nightEsc.maxHunters,cand.length);i++) nightHunterSet.add(cand[i]);
@@ -20215,7 +20264,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }else dt+=s._aiDt||0;
       s._aiDt=0;
       const g=s.group; s.cd-=dt; s.hurt=Math.max(0,s.hurt-dt); s.aggro=Math.max(0,s.aggro-dt); s.chase=false;
-      if(S.blood&&s.bloodRaider){ s.aggro=Math.max(s.aggro,14); s.lastSeenX=S.px; s.lastSeenZ=S.pz; s.investigateT=Math.max(s.investigateT||0,14); }
+      if(!godMode&&S.blood&&s.bloodRaider){ s.aggro=Math.max(s.aggro,14); s.lastSeenX=S.px; s.lastSeenZ=S.pz; s.investigateT=Math.max(s.investigateT||0,14); }
       const _citOcc=s.inCitadel&&s.perchY==null&&s.guardZone!=="gate"&&!s.chase&&s.aggro<=0;
       g.visible=!S.inBunker&&(dist(s.x,s.z,S.px,S.pz)<(_citOcc?58:(s.inCitadel?92:(s.role==="boss"||s.role==="bunkerBoss"?130:92))));
       /* Atingerea focului aprinde sălbaticul — arde până la moarte */
@@ -20335,8 +20384,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const canSeePlayer=!godMode&&zoneUnlocked&&!nightCampDeterred&&hasLOS&&((d<sightRange&&inFOV)||(s.wasChasing&&d<sightRange*1.22)||(s.aggro>0&&d<sightRange*1.35)||nightRaidSense);
       const canEngage=canSeePlayer || (!godMode&&!perched&&!isArcher&&!!playerTower&&(d<15||s.huntT>0||s.wasChasing||s.aggro>0||s.provokedT>0)&&d<36);
       if(s.recaptureMarch){march(s,dt);dx=s.marchX;dz=s.marchZ;sp=s.marchSpeed;}else
-      if(s.burning&&!perched){ dx=s.x-(nf?nf.x:S.px)+Math.sin(elapsed*5+s.homeX)*3; dz=s.z-(nf?nf.z:S.pz)+Math.cos(elapsed*5+s.homeZ)*3; sp=5.8; }
-      else if(!leader&&!perched&&!isArcher&&s.waterFleeT>0){
+      if(s.burning&&!perched){ dx=s.x-(nf?nf.x:godMode?s.x:S.px)+Math.sin(elapsed*5+s.homeX)*3; dz=s.z-(nf?nf.z:godMode?s.z:S.pz)+Math.cos(elapsed*5+s.homeZ)*3; sp=5.8; }
+      else if(!godMode&&!leader&&!perched&&!isArcher&&s.waterFleeT>0){
         /* Shot with bow from water: retreat inland away from player until safe */
         dx=s.x-S.px; dz=s.z-S.pz; sp=5.2;
       }
@@ -20510,14 +20559,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(night&&d<20&&wolfWarn<=0){ Aud.growl(s); wolfWarn=20; }
       } else if(perched){
         /* Arcașul de pe turn: dacă investighează, privește spre ultima poziție văzută; altfel scrutează orizontul */
-        if(s.investigateT>0&&s.lastSeenX!=null){
+        if(!godMode&&s.investigateT>0&&s.lastSeenX!=null){
           dx=s.lastSeenX-s.x; dz=s.lastSeenZ-s.z; sp=0;
         } else {
           if(s.baseLookYaw==null) s.baseLookYaw=g.rotation.y;
           const scanYaw=s.baseLookYaw+Math.sin(elapsed*0.42+(s.homeX||0))*0.95;
           dx=Math.sin(scanYaw); dz=Math.cos(scanYaw); sp=0;
         }
-      } else if(s.investigateT>0){
+      } else if(!godMode&&s.investigateT>0){
         /* Caută activ ultima poziție cunoscută (nu vede prin pereți!) și cercetează zona */
         const ix=s.lastSeenX-s.x, iz=s.lastSeenZ-s.z, id=Math.hypot(ix,iz);
         if(id>2.0){ dx=ix; dz=iz; sp=3.7; }
@@ -20586,7 +20635,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           if(Math.hypot(wx,wz)>1.5){ dx=wx; dz=wz; sp=1.7; }
         }
       }
-      if(s.relief&&S.rescueT>=0&&!S.inBunker&&!s.climbMode&&!s.onTower&&(!playerTower||d>25)&&d>5){
+      if(!godMode&&s.relief&&S.rescueT>=0&&!S.inBunker&&!s.climbMode&&!s.onTower&&(!playerTower||d>25)&&d>5){
         const target=playerTower||S,tx=playerTower?target.disX:S.px,tz=playerTower?target.disZ:S.pz;
         const route=waypointFor(s,s.x,s.z,tx,tz,.55,dt);
         dx=(route?.x??tx)-s.x;dz=(route?.z??tz)-s.z;sp=5.34;s.chase=true;facePlayer=false;
@@ -20683,7 +20732,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Umbre ---- */
   function updateShades(dt){
-    const act=S.mind<30&&!S.climbed;
+    const act=!godMode&&S.mind<30&&!S.climbed;
     const fx=-Math.sin(S.yaw), fz=-Math.cos(S.yaw);
     for(const sh of shades){
       if(act&&!sh.on&&Math.random()<dt*.3){
@@ -22895,7 +22944,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       sw.r+=dt*11.5;
       sw.m.scale.setScalar(sw.r);
       sw.m.material.opacity=Math.max(0, 1 - sw.r/sw.maxR);
-      if(!sw.hit && Math.abs(dist(S.px,S.pz,sw.x,sw.z)-sw.r)<1.15){
+      if(!godMode&&!sw.hit && Math.abs(dist(S.px,S.pz,sw.x,sw.z)-sw.r)<1.15){
         const groundP=heightAt(S.px,S.pz);
         if(S.py < groundP+0.55 && dodgeT<=0.04){
           sw.hit=true;
