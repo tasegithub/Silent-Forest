@@ -11521,7 +11521,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   mesh(new THREE.BoxGeometry(2.75,.025,2.05),matCabinRug,cabinGroup,false).position.set(0,0.364,0.65);
   /* Cufărul Pădurarului în INTERIORUL Cabanei (capac articulat pe marginea din spate + inventar complet) */
   const cabinChestG=new THREE.Group(); cabinChestG.position.set(-2.35,0.35,0.25); cabinChestG.rotation.y=Math.PI/2; cabinGroup.add(cabinChestG);
-  mesh(new THREE.BoxGeometry(1.25,.66,.74),matForgeAnvil,cabinChestG).position.y=.33;
+  // Leave the top open so raising the lid reveals the inside.
+  function chestBody(group,w,h,d,material,shadows=true){
+    const t=.07;
+    mesh(new THREE.BoxGeometry(w,t,d),material,group,shadows).position.y=t/2;
+    for(const side of [-1,1]){
+      mesh(new THREE.BoxGeometry(w,h-t,t),material,group,shadows).position.set(0,(h+t)/2,side*(d-t)/2);
+      mesh(new THREE.BoxGeometry(t,h-t,d-2*t),material,group,shadows).position.set(side*(w-t)/2,(h+t)/2,0);
+    }
+  }
+  chestBody(cabinChestG,1.25,.66,.74,matForgeAnvil);
   const cabinChestLidPivot=new THREE.Group(); cabinChestLidPivot.position.set(0,.66,-.37); cabinChestG.add(cabinChestLidPivot);
   mesh(new THREE.BoxGeometry(1.29,.14,.78),M.steel,cabinChestLidPivot).position.set(0,.07,.37);
   mesh(new THREE.BoxGeometry(.22,.16,.08),new THREE.MeshStandardMaterial({color:0xd8a840,roughness:.35,metalness:.82}),cabinChestG).position.set(0,.56,.39);
@@ -11530,7 +11539,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   addBoxCollider(CABIN.x,CABIN.z,CABIN.rot,3.36,.65,.18,.98,"player");
   const cabinHinge=cabinWorld(-1.05,3.05);
   addBoxCollider(cabinHinge.x,cabinHinge.z,CABIN.rot,1.05,0,1.05,.08,"player").hinge=cabinDoorPivot;
-  CABIN.chestX=cabinChestW.x; CABIN.chestZ=cabinChestW.z; CABIN.chestLid=cabinChestLidPivot;
+  CABIN.chestX=cabinChestW.x; CABIN.chestZ=cabinChestW.z;
   CABIN.crateObj={
     special:"cabin", title:"Ranger's Chest", subtitle:"Cabin Supplies",
     lidPivot:cabinChestLidPivot, open:false, left:1,
@@ -11648,11 +11657,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   mesh(new THREE.BoxGeometry(1.3,.12,1.3),M.steel,bunkerRoomGroup,false).position.set(0,3.26,4.0);
   /* Lada Militară din Buncăr (capac articulat pe marginea din spate + Lanternă Tactică + 1 Piesă Radio + muniție!) */
   const bunkerCrateG=new THREE.Group(); bunkerCrateG.position.set(0, 0, -3.55); bunkerRoomGroup.add(bunkerCrateG);
-  mesh(new THREE.BoxGeometry(1.18,.68,.78),M.crate,bunkerCrateG,false).position.y=.34;
+  chestBody(bunkerCrateG,1.18,.68,.78,M.crate,false);
   const bunkerCrateLidPivot=new THREE.Group(); bunkerCrateLidPivot.position.set(0,.68,-.39); bunkerCrateG.add(bunkerCrateLidPivot);
   mesh(new THREE.BoxGeometry(1.22,.14,.82),M.wood,bunkerCrateLidPivot,false).position.set(0,.07,.39);
   mesh(new THREE.BoxGeometry(.20,.14,.08),new THREE.MeshStandardMaterial({color:0xd8a840,roughness:.35,metalness:.82}),bunkerCrateG,false).position.set(0,.56,.40);
-  BUNKER.crateX=BUNKER.x; BUNKER.crateZ=BUNKER.z-3.55; BUNKER.crateLid=bunkerCrateLidPivot;
+  BUNKER.crateX=BUNKER.x; BUNKER.crateZ=BUNKER.z-3.55;
   BUNKER.crateObj={
     special:"bunker", title:"Military Crate — Bunker", subtitle:"Tactical Gear & Radio Part",
     lidPivot:bunkerCrateLidPivot, open:false, left:1,
@@ -18516,6 +18525,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     // Only a killed Chieftain or his dropped satchel can award this flag.
     return S.citadelKeyLooted&&S.inv.citadelKey>0;
   }
+  function setChestOpen(crate,open){
+    crate.open=open;
+    crate.lidPivot.rotation.x=open?-1.65:0;
+  }
+  function setCrateLid(r,open){
+    r.lid.rotation.x=open?-1.85:0;
+    r.lid.position.set(0,open?.68:.61,open?-.34:-.35);
+  }
   function openCrate(r){
     if(r.isCitadelAltar&&!S.altarUnlocked){
       if(!canUnlockAltar()){
@@ -18526,7 +18543,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(!r.opened){
       r.opened=true; S.stats.crates++; Aud.craft();
-      if(r.lid){ r.lid.rotation.x=-1.85; r.lid.position.set(0,.68,-.34); }
+      setCrateLid(r,true);
       if(r.lootGroup) r.lootGroup.visible=true;
       const loot=supplies();
       if(r.part){ loot.radio=1; r.part=false; Aud.radio(); }
@@ -18843,12 +18860,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function saveWorld(){
     return {remains:remains.map(b=>[b.x,b.z,b.y,b.items]),animals:animals.map(actorData),savages:savages.map(actorData),
       weatherTimer,hornCD,hornBroken:!warHorn.visible,cabin:CABIN.crateObj.loot,bunker:BUNKER.crateObj.loot,
+      cabinChestOpen:CABIN.crateObj.open,bunkerCrateOpen:BUNKER.crateObj.open,
       altar:fires.find(f=>f.permanent)?.roasts.map(packRoast),spikes:defSpikes.map(t=>t.cd||0)};
   }
   function loadWorld(d){
     const world=d.extra||{};
     if(world.cabin)CABIN.crateObj.loot=world.cabin;
     if(world.bunker)BUNKER.crateObj.loot=world.bunker;
+    // Older saves recorded taking items but not opening without taking any.
+    setChestOpen(CABIN.crateObj,world.cabinChestOpen??!!(S.cabinChestLoot||S.cabinLooted));
+    setChestOpen(BUNKER.crateObj,world.bunkerCrateOpen??!!(S.bunkerCrateLoot||S.bunkerLooted));
     for(const b of world.remains||[])bundle(...b);
     defSpikes.forEach((t,i)=>t.cd=world.spikes?.[i]||0);
     weatherTimer=world.weatherTimer??weatherTimer;hornCD=world.hornCD||0;warHorn.visible=!world.hornBroken;
@@ -19387,7 +19408,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(t.type==="cabinChest"){
       if(!fresh) return;
-      CABIN.crateObj.open=true;
+      setChestOpen(CABIN.crateObj,true);
       activeCrate=CABIN.crateObj; Aud.craft();
       togglePanel("crate");
       return;
@@ -19404,7 +19425,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(t.type==="bunkerCrate"){
       if(!fresh) return;
-      BUNKER.crateObj.open=true;
+      setChestOpen(BUNKER.crateObj,true);
       activeCrate=BUNKER.crateObj; Aud.craft();
       togglePanel("crate");
       return;
@@ -19933,7 +19954,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function depleteResource(r){
     if(r.logCol){removeBoxColliders([r.logCol]);r.logCol=null;}
-    if(r.type==="crate"){ r.lid.rotation.x=-1.55; if(r.lootGroup) r.lootGroup.visible=true; return; }
+    if(r.type==="crate"){ setCrateLid(r,true); if(r.lootGroup) r.lootGroup.visible=true; return; }
     if(r.type==="bush"){ if(r.instPool) syncResourceInstance(r,false); else r.berries.forEach(b=>b.visible=false); busyResources.add(r);r.growAt=S.time+DAY;r.regrow=DAY; return; }
     if(r.type==="mush"||r.type==="stick"||r.type==="pebble"){ if(r.instPool) syncResourceInstance(r,false); else if(r.group) r.group.visible=false; if(r.type==="mush")busyResources.add(r);r.regrow=170; return; }
     if(r.type==="totem"){ r.glow.material.emissiveIntensity=0; r.glow.visible=false; return; }
@@ -19955,7 +19976,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(r.col) r.col.radius=r.col.base;
       return;
     }
-    if(r.type==="crate"){ r.opened=false; r.loot=null; if(r.lid){ r.lid.rotation.x=0; r.lid.position.set(0,.61,-.35); } if(r.lootGroup) r.lootGroup.visible=false; if(r.radioProp) r.radioProp.visible=!!r.part; return; }
+    if(r.type==="crate"){ r.opened=false; r.loot=null; setCrateLid(r,false); if(r.lootGroup) r.lootGroup.visible=false; if(r.radioProp) r.radioProp.visible=!!r.part; return; }
     if(r.type==="bush"){ if(r.instPool) syncResourceInstance(r,true); else r.berries.forEach(b=>b.visible=true); r.regrow=0; return; }
     if(r.type==="mush"||r.type==="stick"||r.type==="pebble"){ if(r.instPool) syncResourceInstance(r,true); else if(r.group) r.group.visible=true; r.regrow=0; return; }
     if(r.type==="totem"){ r.glow.material.emissiveIntensity=1.5; r.glow.visible=true; return; }
@@ -24434,11 +24455,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     } else {
       const pos=resolveWorldCol(nx,nz,S.inBunker?.40:.42);
       S.px=pos.x;S.pz=pos.z;
-      /* Animație lină uși (Cabană & Buncăr) + capace cufere */
+      /* Animație lină uși (Cabană & Buncăr) */
       if(CABIN.doorPivot){ const tgt=S.cabinDoorOpen?-1.65:0; CABIN.doorPivot.rotation.y+=(tgt-CABIN.doorPivot.rotation.y)*Math.min(1,dt*7); }
       if(BUNKER.doorPivot){ const tgt=S.bunkerDoorOpen?-1.75:0; BUNKER.doorPivot.rotation.y+=(tgt-BUNKER.doorPivot.rotation.y)*Math.min(1,dt*6); }
-      if(CABIN.chestLid){ const tgt=CABIN.crateObj.open?-1.45:0; CABIN.chestLid.rotation.x+=(tgt-CABIN.chestLid.rotation.x)*Math.min(1,dt*8); }
-      if(BUNKER.crateLid){ const tgt=BUNKER.crateObj.open?-1.45:0; BUNKER.crateLid.rotation.x+=(tgt-BUNKER.crateLid.rotation.x)*Math.min(1,dt*8); }
       let ground=S.inBunker ? bunkerFloorY : Math.max(heightAt(S.px,S.pz),cabinFloorAt(S.px,S.pz),objectSupport(S.px,S.pz));
       for(const d of drops)if(d.settled&&!!d.inBunker===!!S.inBunker&&(S.px-d.x)**2+(S.pz-d.z)**2<.12)ground=Math.max(ground,d.y+.1);
       if(swimming){
@@ -25711,7 +25730,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function assignRadioPartsForNewGame(){
     /* Distribuție garantată 100% la fiecare joc nou: 1 în Buncăr (lada cu armament), 1 la Altarul Boss-ului din Cetate, 1 într-un cufăr aleatoriu din sălbăticie */
     if(BUNKER.crateObj){
-      BUNKER.crateObj.open=false;
+      setChestOpen(BUNKER.crateObj,false);
       BUNKER.crateObj.left=1;
       BUNKER.crateObj.loot=supplies({compassItem:1,flashlightItem:1,radio:1});
     }
@@ -25743,14 +25762,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     achQueue.length=0; for(const k in tipsShown) delete tipsShown[k];
     clearField();
     waypoint=null; exitBuild(); devFly=false; devFreezeTime=false; devWeatherLock=false; devWinterOverride=null; syncDevBadge();
-    if(CABIN.chestLid) CABIN.chestLid.rotation.x=0;
-    if(BUNKER.crateLid) BUNKER.crateLid.rotation.x=0;
     if(CABIN.doorPivot) CABIN.doorPivot.rotation.y=0;
     if(BUNKER.doorPivot) BUNKER.doorPivot.rotation.y=0;
     if(CABIN.doorCol) CABIN.doorCol.mode="both";
     if(BUNKER.doorCol) BUNKER.doorCol.mode="both";
-    CABIN.crateObj.open=false; CABIN.crateObj.left=1; CABIN.crateObj.loot=supplies({steelAxeItem:1});
-    BUNKER.crateObj.open=false; BUNKER.crateObj.left=1; BUNKER.crateObj.loot=supplies({compassItem:1,flashlightItem:1,radio:1});
+    setChestOpen(CABIN.crateObj,false); CABIN.crateObj.left=1; CABIN.crateObj.loot=supplies({steelAxeItem:1});
+    setChestOpen(BUNKER.crateObj,false); BUNKER.crateObj.left=1; BUNKER.crateObj.loot=supplies({compassItem:1,flashlightItem:1,radio:1});
     window._bunkerTransBusy=false; if($("bunkerFade")) $("bunkerFade").style.opacity="0";
     if(window._PLANE_WRECK){ S.yaw=Math.atan2(-(window._PLANE_WRECK.x-S.px), -(window._PLANE_WRECK.z-S.pz)); S.pitch=-0.06; }
     lorePickups.forEach(ln=>{ ln.g.visible=true; }); camH=1.7; bossRef=null; lastWinter=null; winterMix=0; TU.uWinter.value=0; $("touchCrouch")?.classList.remove("on");
@@ -25846,7 +25863,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(r.left<=0) depleteResource(r);
         if(r.type==="crate"&&v?.[4]){
           r.loot=v[4];r.opened=true;r.left=crateHasLoot(r)?1:0;
-          r.lid.rotation.x=-1.85;r.lid.position.set(0,.68,-.34);
+          setCrateLid(r,true);
           if(r.lootGroup)r.lootGroup.visible=!!r.left;
           if(r.radioProp)r.radioProp.visible=!!r.loot.radio;
         }else if(r.type==="crate"&&r.left===0){if(r.lootGroup)r.lootGroup.visible=false;}
@@ -25901,10 +25918,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       (Array.isArray(d.gt)?d.gt:[]).forEach(v=>{ if(Array.isArray(v)&&v.length>=3){ const g=buildGate(v[0],v[1],v[2]); if(v[3]) toggleGate(g); } });
       (Array.isArray(d.wb)?d.wb:[]).forEach(v=>{ if(Array.isArray(v)&&v.length>=3) buildWorkbench(v[0],v[1],v[2]); });
       (Array.isArray(d.bd)?d.bd:[]).forEach(v=>{ if(Array.isArray(v)&&v.length>=3) buildBed(v[0],v[1],v[2],!!v[3]); });
-      if(S.cabinChestLoot&&typeof S.cabinChestLoot==="object"){ CABIN.crateObj.loot=Object.assign({},S.cabinChestLoot); CABIN.crateObj.open=true; if(CABIN.chestLid) CABIN.chestLid.rotation.x=-1.45; }
-      else if(S.cabinLooted){ CABIN.crateObj.loot.steelAxeItem=0; CABIN.crateObj.open=true; if(CABIN.chestLid) CABIN.chestLid.rotation.x=-1.45; }
-      if(S.bunkerCrateLoot&&typeof S.bunkerCrateLoot==="object"){ BUNKER.crateObj.loot=Object.assign({},S.bunkerCrateLoot); BUNKER.crateObj.open=true; if(BUNKER.crateLid) BUNKER.crateLid.rotation.x=-1.45; }
-      else if(S.bunkerLooted){ BUNKER.crateObj.loot.flashlightItem=0; BUNKER.crateObj.open=true; if(BUNKER.crateLid) BUNKER.crateLid.rotation.x=-1.45; }
+      if(S.cabinChestLoot&&typeof S.cabinChestLoot==="object"){ CABIN.crateObj.loot=Object.assign({},S.cabinChestLoot); }
+      else if(S.cabinLooted){ CABIN.crateObj.loot.steelAxeItem=0; }
+      if(S.bunkerCrateLoot&&typeof S.bunkerCrateLoot==="object"){ BUNKER.crateObj.loot=Object.assign({},S.bunkerCrateLoot); }
+      else if(S.bunkerLooted){ BUNKER.crateObj.loot.flashlightItem=0; }
       if(S.equip==="flashlight") S.equip="fist";
       if(!S.cabinKeyLooted){ S.inv.cabinKey=0; S.cabinUnlocked=false; S.cabinDoorOpen=false; if(cabinBearRef&&cabinBearRef.alive){ const cbw=guardCircuit[0]; cabinBearRef.homeX=cbw.x; cabinBearRef.homeZ=cbw.z; if(dist(cabinBearRef.group.position.x,cabinBearRef.group.position.z,cbw.x,cbw.z)>20){ cabinBearRef.group.position.set(cbw.x,heightAt(cbw.x,cbw.z),cbw.z); } } }
       if(!S.bunkerKeyLooted){ S.inv.bunkerKey=0; S.bunkerUnlocked=false; S.bunkerDoorOpen=false; }
