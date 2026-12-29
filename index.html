@@ -251,7 +251,7 @@
   #redmoon{position:fixed;z-index:3;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 42%,rgba(148,0,0,.55) 100%);opacity:0;transition:opacity 2.5s}
   #insane{position:fixed;z-index:3;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 35%,rgba(34,0,52,.82) 100%);opacity:0;transition:opacity 1s}
   #underwaterFx{position:fixed;z-index:3;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,rgba(12,78,98,.38) 25%,rgba(4,34,48,.76) 100%);opacity:0;transition:opacity .25s ease}
-  #oxyBar{position:fixed;left:50%;bottom:108px;transform:translateX(-50%);z-index:12;display:none;background:rgba(10,22,28,.82);border:1px solid rgba(110,215,245,.42);border-radius:14px;padding:6px 12px;min-width:170px;backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(0,0,0,.35)}
+  #oxyBar{position:fixed;left:50%;bottom:108px;transform:translateX(-50%);z-index:4;pointer-events:none;display:none;background:rgba(10,22,28,.82);border:1px solid rgba(110,215,245,.42);border-radius:14px;padding:6px 12px;min-width:170px;backdrop-filter:blur(8px);box-shadow:0 4px 16px rgba(0,0,0,.35)}
   #oxyBar .oxy-lbl{font-size:11px;font-weight:700;letter-spacing:.4px;color:#8ee8ff;display:flex;justify-content:space-between;margin-bottom:4px}
   #oxyBar .oxy-track{height:6px;background:rgba(255,255,255,.14);border-radius:4px;overflow:hidden}
   #oxyBar .oxy-fill{height:100%;width:100%;background:linear-gradient(90deg,#38bdf8,#7dd3fc);border-radius:4px;transition:width .1s linear}
@@ -791,7 +791,16 @@ Arrow impact, field ambiences, footstep and axe variations generated with Sound.
 #panel .cost-chip,#panel .pin-pill{border-radius:2px}
 #hud #stats,#hud #objective,#hud .hb,#hud #message,#hud #hint{border-radius:2px;border:1px solid #cec9a62e;background:#08120ed9;box-shadow:0 2px 12px #050e0a38;color:#fcf3de}
 #hud .hb.on{border-color:#dbc388;background:#232b1bb3;border-bottom:3px solid #ebc587}
-#hud #stats{width:166px}
+#hud #stats:not(.expanded){width:166px}
+@media (max-height:540px) and (min-aspect-ratio:6/5){
+ body.vpad-active #hud{--map-top:max(40px,calc(env(safe-area-inset-top) + 32px));--map-size:min(22vh,128px * var(--hud-s))}
+ body.vpad-active #hud #minimap{top:var(--map-top);width:var(--map-size);height:var(--map-size)}
+ body.vpad-active #hud #heading{top:calc(var(--map-top) + var(--map-size) + 4px);width:var(--map-size)}
+ body.vpad-active #hud #stats{
+   left:calc(max(14px,env(safe-area-inset-left)) + var(--map-size) + 8px);
+   top:var(--map-top);bottom:auto!important;transform-origin:top left
+ }
+}
 #lifeCount{font-size:9px;letter-spacing:.04em}
 #compassBar>span,#compassBar .sep,#compassBar .eq-pill{display:none}
 body.bearing #hud #compassBar{display:flex!important;width:min(33vw,336px);border:0;box-shadow:none;padding:2px;background:linear-gradient(90deg,transparent,#09140fbb 16%,#09140fca 84%,transparent);border-radius:0;pointer-events:none}
@@ -6513,8 +6522,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   settings.vol=clamp(safeNumber(settings.vol,1),0,1);
   settings.sens=clamp(safeNumber(settings.sens,1),.4,2.2);
   settings.slot=Math.round(clamp(safeNumber(settings.slot,1),1,3));
-  settings.diff=DIFFS[settings.diff]?settings.diff:"normal";
-  settings.mode=MODES[settings.mode]?settings.mode:"classic";
+  settings.diff=Object.hasOwn(DIFFS,settings.diff)?settings.diff:"normal";
+  settings.mode=Object.hasOwn(MODES,settings.mode)?settings.mode:"classic";
   settings.gfx=({perf:"low",balanced:"medium",high:"medium"})[settings.gfx]||settings.gfx;
   if(!Object.hasOwn(GFX_PRESETS,settings.gfx))settings.gfx="medium";
   settings.fov1p=Math.round(clamp(safeNumber(settings.fov1p,100),65,115));
@@ -8420,6 +8429,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       const m = new THREE.Mesh(mg, bk.mat);
       m.castShadow = bk.castSh;
       m.receiveShadow = bk.recvSh;
+      // Vertices already contain the local transform. Only the parent can move.
+      m.matrixAutoUpdate=false;
       rootGroup.add(m);
       merged++;
     });
@@ -9203,6 +9214,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     const groups=new Map(), chunks=[], visible=[];
     const view=new THREE.Frustum(), vp=new THREE.Matrix4(), matrix=new THREE.Matrix4();
     const bound=new THREE.Sphere();
+    const clipPlanes=new Float64Array(24);
     let nextId=1;
     const sources=rtForestMeshes.concat(fernPatches);
     if(rockInstances)sources.push(rockInstances);
@@ -9268,6 +9280,10 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     function pack(frustum,shadow,eye){
       const detailRange=GFX_PRESETS[settings.gfx].tier*7;
       const reach2=(fernReach.value+1)**2;
+      for(let i=0;i<6;i++){
+        const p=frustum.planes[i];
+        p.normal.toArray(clipPlanes,4*i);clipPlanes[4*i+3]=p.constant;
+      }
       for(const g of groups.values()){
         const b=shadow?g.shadow:g.view;
         if(!b)continue;
@@ -9287,14 +9303,18 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         if(c.geo!==m.geometry||c.version!==m.instanceMatrix.version)refreshBounds(c);
         const g=groups.get(c.geo), batchView=shadow?g.shadow:g.view;
         const src=m.instanceMatrix.array;
-        for(let i=0;i<m.count;i++){
-          bound.radius=c.bounds[i*4+3];
-          if(!bound.radius)continue;
-          bound.center.fromArray(c.bounds,i*4);
-          if(!frustum.intersectsSphere(bound))continue;
+        const a=c.bounds;
+        instances: for(let i=0;i<m.count;i++){
+          const offset=i*4,r=a[offset+3];
+          if(!r)continue;
+          const x=a[offset],y=a[offset+1],z=a[offset+2];
+          // Keep the hot path in packed buffers, including the mirror and shadow views.
+          for(let p=0;p<24;p+=4){
+            if(clipPlanes[p]*x+clipPlanes[p+1]*y+clipPlanes[p+2]*z+clipPlanes[p+3]<-r)continue instances;
+          }
           let b=batchView;
           if(g.fern){
-            const dist2=bound.center.distanceToSquared(eye);
+            const dist2=(x-eye.x)**2+(y-eye.y)**2+(z-eye.z)**2;
             if(dist2>reach2)continue;
             if(dist2<detailRange*detailRange && g.detail?.material.map.image)b=g.detail.view;
           }
@@ -9650,6 +9670,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       patch.setIndex(new THREE.BufferAttribute(indices,1));
       patch.boundingBox=bbox;patch.boundingSphere=bbox.getBoundingSphere(new THREE.Sphere());
       const tile=mesh(patch,terrainMat,terrain,false);
+      lockBatch(tile);
       tile.receiveShadow=true;
       // Terrain vertices and patch bounds are already in world space.
       tile.intersectsFrustum=frustum=>frustum.intersectsBox(bbox);
@@ -11226,8 +11247,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     resources.push({type:"bush",x,z,group:null,berries:[],max:4,left:4,regrow:0,shake:0,col:null,
       _instSpec:{kind:"bush",y,rotY:0}});
   }
+  // Keep resources at the same coordinates across reloads, independently
+  // of cosmetic randomness and the random choice of the radio crate.
+  const crateRand=seededRandom(WORLD_SEED+73);
   function makeCrate(x,z,hasPart,meta){
-    const g=new THREE.Group(); g.position.set(x,heightAt(x,z),z); g.rotation.y=Math.random()*Math.PI*2; scene.add(g);
+    const g=new THREE.Group(); g.position.set(x,heightAt(x,z),z); g.rotation.y=crateRand()*Math.PI*2; scene.add(g);
     /* Ladă goală la interior cu 4 pereți și fund */
     mesh(new THREE.BoxGeometry(1.04,.07,.74),M.crate,g).position.y=.04;
     mesh(new THREE.BoxGeometry(1.04,.58,.07),M.crate,g).position.set(0,.32,.34);
@@ -11588,13 +11612,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
   }
   /* Extra ramuri și pietre ușor de găsit în zona de start */
+  const clearingRand=seededRandom(WORLD_SEED+41);
   for(let i=0;i<30;i++){
-    const a=Math.random()*Math.PI*2, rr=10+Math.random()*60;
+    const a=clearingRand()*Math.PI*2, rr=10+clearingRand()*60;
     const gx=SPAWN.x+Math.cos(a)*rr, gz=SPAWN.z+Math.sin(a)*rr;
     if(!nearAnyLake(gx,gz,5)&&heightAt(gx,gz)>=1.05&&!_inLandmark(gx,gz)) makeStick(gx,gz);
   }
   for(let i=0;i<26;i++){
-    const a=Math.random()*Math.PI*2, rr=10+Math.random()*60;
+    const a=clearingRand()*Math.PI*2, rr=10+clearingRand()*60;
     const gx=SPAWN.x+Math.cos(a)*rr, gz=SPAWN.z+Math.sin(a)*rr;
     if(!nearAnyLake(gx,gz,5)&&heightAt(gx,gz)>=1.05&&!_inLandmark(gx,gz)) makePebble(gx,gz);
   }
@@ -13478,8 +13503,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(groveCd>0) groveCd-=dt;
         const dayVis=!S.inBunker && nightK>0.25 && S.rain<0.65;
         if(dayVis && groveCd<=0 && forestDensityAt(S.px,S.pz)>0.32){
-          const spd=Math.hypot(keys.KeyW||keys.KeyS?1:0, keys.KeyA||keys.KeyD?1:0);
-          if((spd>0||joy.mag>0.25) && !S.crouch){
+          const moving=keys.KeyW||keys.KeyS||keys.KeyA||keys.KeyD||keys.ArrowUp||keys.ArrowDown||keys.ArrowLeft||keys.ArrowRight;
+          if((moving||joy.mag>.25||Math.hypot(gpMove.x,gpMove.y)>.25)&&!S.crouch){
             startle(S.px-Math.sin(S.yaw)*10, S.pz-Math.cos(S.yaw)*10, 0.9);
             groveCd=22+Math.random()*16;
           }
@@ -13975,18 +14000,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         // Preserve transparent draw order. Pad for the blade, wind and camera
         // motion between updates, including the reflected view across y=0.
         const r=roots.array,a=axes.array,limit=(far.value+2)**2;
-        tuft.radius=8.5+.065*Math.abs(eye.y);
+        const pad=8.5+.065*Math.abs(eye.y);
         let count=0;
         for(let i=0;i<n*n*4;i+=4){
           if(!r[i+3])continue;
           const x=r[i],y=r[i+1],z=r[i+2];
           const d2=(x-px)**2+(z-pz)**2;
           if(d2>limit||d2<16)continue;
-          tuft.center.set(x,y,z);
-          if(!grassFrustum.intersectsSphere(tuft)){
-            tuft.center.y=-y;
-            if(!grassFrustum.intersectsSphere(tuft))continue;
-          }
+          if(!tuftVisible(x,y,z,pad))continue;
           packedRoots.setXYZW(count,x,y,z,r[i+3]);
           packedAxes.setXYZW(count,a[i],a[i+1],a[i+2],a[i+3]);
           count++;
@@ -14073,7 +14094,20 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     // Retain the rolling grids as the source of truth. Repack only the visible,
     // non-degenerate blades into two persistent GPU buffers, in grid order.
     const cullMatrix=new THREE.Matrix4(),lastPos=new THREE.Vector3(1e4,0,0),lastRot=new THREE.Quaternion();
-    const grassFrustum=new THREE.Frustum(), tuft=new THREE.Sphere();
+    const grassFrustum=new THREE.Frustum();
+    // Test the main and vertically reflected tuft together. Share x/z work,
+    // but track both views independently so the accepted set stays the same.
+    function tuftVisible(x,y,z,r){
+      let main=true,mirror=true;
+      for(let i=0;i<6;i++){
+        const plane=grassFrustum.planes[i],n=plane.normal;
+        const d=n.x*x+n.z*z+plane.constant+r,dy=n.y*y;
+        if(d < -dy)main=false;
+        if(d < dy)mirror=false;
+        if(!main&&!mirror)return false;
+      }
+      return true;
+    }
     let prevFov=0,prevAspect=0,prevX=0,prevZ=0;
     function grassBatch(grid,detail=false){
       const draw=new THREE.InstancedMesh(grid.geometry,grid.material,grid.count);
@@ -14082,29 +14116,34 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(!detail||grid.instanceColor)draw.instanceColor=new THREE.InstancedBufferAttribute(new Float32Array(grid.count*3),3).setUsage(THREE.DynamicDrawUsage);
       scene.remove(grid);scene.add(draw);lockBatch(draw);
       const maxD=detail?(grid.userData.detailRange||Infinity):grid.geometry.attributes.aReach.getX(0)+.95;
-      let version=-1;
+      const ids=new Uint32Array(grid.count);
+      let version=-1,colorVersion=-1;
       return function(force,px,pz){
-        if(version===grid.instanceMatrix.version&&!force)return;
-        version=grid.instanceMatrix.version;
+        const changed=version!==grid.instanceMatrix.version||colorVersion!==grid.instanceColor?.version;
+        if(!changed&&!force)return;
+        version=grid.instanceMatrix.version;colorVersion=grid.instanceColor?.version;
+        // A source edit can also invalidate slots beyond the current draw count.
+        if(changed)ids.fill(0);
+        let first=grid.count,last=-1;
         const m=grid.instanceMatrix.array,c=grid.instanceColor?.array,mout=draw.instanceMatrix.array,cout=draw.instanceColor?.array;
         let n=0;
         if(c||detail)for(let i=0;i<grid.count;i++){
           const b=i*16,x=m[b+12],y=m[b+13],z=m[b+14];
           const d2=(x-px)**2+(z-pz)**2;
           if((!m[b]&&!m[b+1]&&!m[b+2])||d2>maxD*maxD)continue;
-          // Include a second, vertically mirrored sphere for the planar lake pass.
-          tuft.center.set(x,y,z);tuft.radius=detail?3.4+.026*Math.sqrt(d2):3.2;
-          if(!grassFrustum.intersectsSphere(tuft)){
-            tuft.center.y=-y;
-            if(!grassFrustum.intersectsSphere(tuft))continue;
-          }
+          if(!tuftVisible(x,y,z,detail?3.4+.026*Math.sqrt(d2):3.2))continue;
+          if(ids[n]===i+1){ n++;continue; }
+          ids[n]=i+1;
+          if(first>n)first=n;
+          last=n;
           for(let j=0;j<16;j++)mout[n*16+j]=m[b+j];
           if(c){cout[n*3]=c[i*3];cout[n*3+1]=c[i*3+1];cout[n*3+2]=c[i*3+2];}n++;
         }
         draw.count=n;
-        if(n)for(const attr of [draw.instanceMatrix,draw.instanceColor]){
+        if(last>=first)for(const attr of [draw.instanceMatrix,draw.instanceColor]){
           if(!attr)continue;
-          attr.clearUpdateRanges();attr.addUpdateRange(0,n*attr.itemSize);attr.needsUpdate=true;
+          attr.addUpdateRange(first*attr.itemSize,(last-first+1)*attr.itemSize);
+          attr.needsUpdate=true;
         }
       };
     }
@@ -14353,7 +14392,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   /* Cutii de provizii + piese radio spawnate în poziții aleatorii la fiecare joc nou */
   { const randCrateSpot=(minSpawnD, minCitD, minPeerD)=>{
       for(let tries=0; tries<160; tries++){
-        const a=Math.random()*Math.PI*2, rr=Math.sqrt(Math.random())*(RADIUS-24);
+        const a=crateRand()*Math.PI*2, rr=Math.sqrt(crateRand())*(RADIUS-24);
         const cx=Math.cos(a)*rr, cz=Math.sin(a)*rr;
         if(heightAt(cx,cz)<1.0) continue;
         if(dist(cx,cz,SPAWN.x,SPAWN.z)<minSpawnD) continue;
@@ -15845,10 +15884,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     root.scale.multiplyScalar(exactScale);
     root.position.set(0,0,0);
     if(yawOff) root.rotation.y+=yawOff;
+    // Test the whole animated character, including gear and extended limbs.
+    // A bind-pose mesh bound can clip an attack or the death animation.
+    const actorBounds=new THREE.Sphere(new THREE.Vector3(),4.5);
+    const inView=frustum=>{
+      actorBounds.center.setFromMatrixPosition(ent.group.matrixWorld).y+=1;
+      return frustum.intersectsSphere(actorBounds);
+    };
     root.traverse(o=>{
       if(o.isMesh){
         o.castShadow=false; o.receiveShadow=true;
-        if(o.isSkinnedMesh) o.frustumCulled=false;
+        if(o.isSkinnedMesh){o.frustumCulled=true;o.intersectsFrustum=inView;}
         if(o.material){
           const srcMats=Array.isArray(o.material)?o.material:[o.material];
           const cloned=srcMats.map(m=>m.clone());
@@ -15886,6 +15932,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     });
     if(!ent.neckBone&&ent.headBone) ent.neckBone=ent.headBone;
     if(ent.collar){ ent.collar.position.set(0, 0.58, 0.30); ent.collar.rotation.set(0,0,0); ent.collar.scale.setScalar(1); }
+    if(root.isGroup)root.updateMatrixWorld=updateActorMatrices;
     ent.group.add(root);
     ent.glb=root;
     if(ent.role==="boss"){
@@ -15962,6 +16009,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(this.visible)THREE.Group.prototype.updateMatrixWorld.call(this,force);
   }
   for(const list of [animals,savages,CITADEL.workers])for(const e of list)e.group.updateMatrixWorld=updateActorMatrices;
+  for(const f of lakeFish)f.g.updateMatrixWorld=updateActorMatrices;
+  for(const group of [heli,heliFallback,bunkerRoomGroup,planeWreckGroup,terrain,tower,cabinGroup,citadelGroup,...landmarkGroups])
+    group.updateMatrixWorld=updateActorMatrices;
   function updateRiggedAnim(ent, dt, spd, isDead, cinematic=false){
     if(!ent||!ent.mixer||!ent.glbActs) return;
     if(ent.role==="bunkerBoss"){
@@ -16801,7 +16851,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   buildPlayerModel();
   function toggleCameraView(){
-    thirdPerson=!thirdPerson;
+    thirdPerson=!thirdPerson;settings.thirdPerson=thirdPerson;saveSettings();
     say(thirdPerson?"Camera: Third Person (3PS)":"Camera: First Person (1PS)");
   }
 
@@ -16830,10 +16880,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     geo.setAttribute("position",new THREE.BufferAttribute(pos,3)); geo.setAttribute("color",new THREE.BufferAttribute(col,3));
     const mat=new THREE.PointsMaterial({size,map:SPR,vertexColors:true,transparent:true,opacity:op,blending:additive?THREE.AdditiveBlending:THREE.NormalBlending,depthWrite:false,sizeAttenuation:true});
     const pts=new THREE.Points(geo,mat);
-    pts.frustumCulled=false; scene.add(pts); let k=0;
+    pts.frustumCulled=false;pts.visible=false;scene.add(pts);let k=0;
     return {
       mat,
-      spawn(x,y,z,vx,vy,vz,l){ const i=k; k=(k+1)%n;
+      spawn(x,y,z,vx,vy,vz,l){ pts.visible=true;const i=k;k=(k+1)%n;
         pos[i*3]=x;pos[i*3+1]=y;pos[i*3+2]=z; vel[i*3]=vx;vel[i*3+1]=vy;vel[i*3+2]=vz; life[i]=max[i]=l; },
       burst(x,y,z,cnt=10){
         for(let j=0;j<cnt;j++){
@@ -16842,12 +16892,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
       },
       update(dt){
-        let dirty=false;
+        if(!pts.visible)return;
+        pts.visible=false;
         for(let i=0;i<n;i++){
           if(life[i]<=0) continue;
-          dirty=true;
           life[i]-=dt;
           if(life[i]<=0){ pos[i*3+1]=-999; col[i*3]=col[i*3+1]=col[i*3+2]=0; continue; }
+          pts.visible=true;
           pos[i*3]+=vel[i*3]*dt; pos[i*3+1]+=vel[i*3+1]*dt; pos[i*3+2]+=vel[i*3+2]*dt; vel[i*3+1]+=grav*dt;
           if(softFade){
             const age=1.0-life[i]/max[i];
@@ -16858,7 +16909,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             const f=life[i]/max[i]; col[i*3]=base[0]*f; col[i*3+1]=base[1]*f; col[i*3+2]=base[2]*f;
           }
         }
-        if(dirty){ geo.attributes.position.needsUpdate=true; geo.attributes.color.needsUpdate=true; }
+        if(pts.visible){ geo.attributes.position.needsUpdate=true; geo.attributes.color.needsUpdate=true; }
       }
     };
   }
@@ -16874,9 +16925,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const geo=new THREE.BufferGeometry();
     geo.setAttribute("position",new THREE.BufferAttribute(pos,3)); geo.setAttribute("color",new THREE.BufferAttribute(col,3));
     const pts=new THREE.Points(geo,new THREE.PointsMaterial({size:.19,map:SPR,vertexColors:true,transparent:true,opacity:.92,depthWrite:false,sizeAttenuation:true}));
-    pts.frustumCulled=false; scene.add(pts); let k=0;
+    pts.frustumCulled=false;pts.visible=false;scene.add(pts);let k=0;
     return {
-      spawn(x,y,z,vx,vy,vz,l){ const i=k; k=(k+1)%n;
+      spawn(x,y,z,vx,vy,vz,l){ pts.visible=true;const i=k;k=(k+1)%n;
         pos[i*3]=x;pos[i*3+1]=y;pos[i*3+2]=z; vel[i*3]=vx;vel[i*3+1]=vy;vel[i*3+2]=vz; life[i]=max[i]=l; },
       burst(x,y,z,cnt=10){
         for(let j=0;j<cnt;j++){
@@ -16885,16 +16936,19 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
       },
       update(dt){
+        if(!pts.visible)return;
+        pts.visible=false;
         for(let i=0;i<n;i++){
           if(life[i]<=0) continue;
           life[i]-=dt;
           if(life[i]<=0){ pos[i*3+1]=-999; continue; }
+          pts.visible=true;
           pos[i*3]+=vel[i*3]*dt; pos[i*3+1]+=vel[i*3+1]*dt; pos[i*3+2]+=vel[i*3+2]*dt; vel[i*3+1]-=7.5*dt;
           const gy=heightAt(pos[i*3],pos[i*3+2])+.03;
           if(pos[i*3+1]<gy){ pos[i*3+1]=gy; vel[i*3]*=.25; vel[i*3+1]=0; vel[i*3+2]*=.25; }
           const f=life[i]/max[i]; col[i*3]=.62*f+.14; col[i*3+1]=.02; col[i*3+2]=.02;
         }
-        geo.attributes.position.needsUpdate=true; geo.attributes.color.needsUpdate=true;
+        if(pts.visible){ geo.attributes.position.needsUpdate=true; geo.attributes.color.needsUpdate=true; }
       }
     };
   })();
@@ -17677,12 +17731,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   const CHALLENGES=[
     {id:"exp3", name:"Valley Explorer", desc:"Discover the Radio Tower, Citadel, and Ranger's Cabin", bonus:"+15 Stamina max", check:()=>S.towerFound&&S.citadelFound&&S.cabinFound},
-    {id:"lore6", name:"Forest Chronicler", desc:"Collect all 6 Journal Notes", bonus:"+15 Max Health", check:()=>(S.notesFound&&S.notesFound.length>=6)},
+    {id:"lore6", name:"Forest Chronicler", desc:"Collect 6 Journal Notes", bonus:"+15 Max Health", check:()=>(S.notesFound&&S.notesFound.length>=6)},
     {id:"boss1", name:"Cuceritorul Citadelei", desc:"Defeat the Citadel Chieftain", bonus:"+15% Weapon Damage", check:()=>savages.some(s=>s.role==="boss"&&!s.alive)},
     {id:"blood1", name:"Blood Moon Survivor", desc:"Reach Day 3 by surviving the Blood Moon", bonus:"+10% Cold Resistance", check:()=>Math.floor(S.time/DAY)>=2},
     {id:"colt3", name:"Lifelong Companion", desc:"Raise Fang to Level 3", bonus:"Fang regenerates faster", check:()=>(S.coltLv||1)>=3},
     {id:"fort1", name:"Maestru al Taberei", desc:"Build a Workbench and a Defensive Palisade", bonus:"+10% Gathering Speed", check:()=>workbenches.length>=1&&palisades.length>=1}
   ];
+  const maxHealth=()=>S.challenges.includes("lore6")?115:100;
+  const maxStamina=()=>S.challenges.includes("exp3")?165:150;
+  const fangRegen=()=>S.coltLv>=4?.48:S.challenges.includes("colt3")?.39:.3;
+  const gatherTypes=new Set(["stick","pebble","mush","bush","tree","log","sublog","rock"]);
+  const gatherRate=type=>S.challenges.includes("fort1")&&gatherTypes.has(type)?1.1:1;
   function checkChallenges(){
     if(!Array.isArray(S.challenges)) S.challenges=[];
     for(const c of CHALLENGES){
@@ -17742,7 +17801,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(keys.KeyS||keys.ArrowDown){ mx-=fx; mz-=fz; }
     if(keys.KeyD||keys.ArrowRight){ mx+=rx; mz+=rz; }
     if(keys.KeyA||keys.ArrowLeft){ mx-=rx; mz-=rz; }
-    if(Math.hypot(joy.x,joy.y)>0.18){ mx+=rx*joy.x-fx*joy.y; mz+=rz*joy.x-fz*joy.y; }
+    const stickX=joy.x+gpMove.x,stickY=joy.y+gpMove.y;
+    if(Math.hypot(stickX,stickY)>.12){ mx+=rx*stickX+fx*stickY; mz+=rz*stickX+fz*stickY; }
     const len=Math.hypot(mx,mz);
     if(len>0.05){ dodgeDx=mx/len; dodgeDz=mz/len; }
     else { dodgeDx=-fx; dodgeDz=-fz; }
@@ -17767,7 +17827,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     godMode=!godMode;
     syncDevBadge();
     if(godMode){
-      S.hp=100; S.hunger=100; S.thirst=100; S.warm=100; S.oxygen=100; S.stam=150; S.mind=100; S.bleed=0;
+      S.hp=maxHealth(); S.hunger=100; S.thirst=100; S.warm=100; S.oxygen=100; S.stam=maxStamina(); S.mind=100; S.bleed=0;
       noise=0;
       savages.forEach(s=>{
         s.aggro=s.combatUntil=s.investigateT=s.huntT=s.provokedT=s.waterFleeT=s.fireStalkT=0;
@@ -17913,7 +17973,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function updateStatsUI(){
     $("lifeCount").textContent=S.lives+"/3 lives";
     for(const [k,,,sc] of STATS){
-      const raw=S[k]||0, v=clamp(raw/sc*100,0,100);
+      const cap=k==="hp"?maxHealth():k==="stam"?maxStamina():sc;
+      const raw=S[k]||0, v=clamp(raw/cap*100,0,100);
       $("f_"+k).style.width=v+"%"; $("n_"+k).textContent=Math.round(raw);
       if(k==="armor"||k==="bleed"){ const row=$("row_"+k); if(row) row.classList.toggle("opt-hide",raw<=0); }
     }
@@ -17936,6 +17997,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     return [...OBJ_BASE,radio,last];
   }
   const ARROWS=["↑","↗","→","↘","↓","↙","←","↖"];
+  let objectiveMarkup="";
   function updateObjective(){
     const phase=(S.time/DAY)%1, h=(6+phase*24)%24;
     const hh=String(Math.floor(h)).padStart(2,"0"), mm=String(Math.floor((h%1)*60)).padStart(2,"0");
@@ -17966,13 +18028,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const objBody=objExpanded
       ? `<ul>`+objs.map(([t,f])=>`<li class="${f()?"done":""}">${t}</li>`).join("")+`</ul>`
       : `<div class="obj-current">${curObj?curObj[0]:"All objectives completed!"}</div>`;
-    objectiveUI.innerHTML =
+    const markup =
       `<div class="obj-head" id="objToggleRow"><div><div class="label">Time</div><div class="tm" style="margin-bottom:0">${hh}:${mm} · ${clock}${e<=.05?(e>-.08?(phase<.25||phase>.75?" · Dawn":" · Dusk"):" · Night"):""}${wx}</div></div>`+
       `<button type="button" class="obj-toggle" id="objToggleBtn">${objExpanded?"▴":"▾"} ${doneCnt}/${objs.length}</button></div>`+resc+
       objBody+pt+
       (S.towerFound||S.heliDown?`<div class="label" style="margin-top:4px">${S.heliDown?"Helicopter":"Tower"} ${arrow} ${Math.round(Math.hypot(dx,dz))} m</div>`:`<div class="label" style="margin-top:4px;opacity:.75">Tower · Unexplored</div>`)+wp+bg;
-    const ob=$("objToggleRow");
-    if(ob) ob.onclick=()=>{ objExpanded=!objExpanded; updateObjective(); };
+    if(markup!==objectiveMarkup){
+      objectiveUI.innerHTML=objectiveMarkup=markup;
+      $("objToggleRow").onclick=()=>{objExpanded=!objExpanded;updateObjective();};
+    }
     renderPinHud();
   }
   const AMMO_RECIPES=[
@@ -18144,6 +18208,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
     }
     _fogMaskReady=true; _fogGridRef=S.fogGrid;
+    _fogLastX=_fogLastZ=1e9;
   }
   function ensureFogGrid(){
     if(!Array.isArray(S.fogGrid)||S.fogGrid.length!==FOG_N*FOG_N){
@@ -18207,6 +18272,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function revealFogAt(wx,wz,rad=92){
     ensureFogGrid();
+    if(wx===_fogLastX&&wz===_fogLastZ)return;
     const cellSz=(RADIUS*2)/FOG_N, cr=Math.ceil(rad/cellSz);
     const cx=Math.floor((wx+RADIUS)/(RADIUS*2)*FOG_N), cz=Math.floor((wz+RADIUS)/(RADIUS*2)*FOG_N);
     for(let dz=-cr;dz<=cr;dz++) for(let dx=-cr;dx<=cr;dx++){
@@ -18214,7 +18280,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(gx<0||gx>=FOG_N||gz<0||gz>=FOG_N) continue;
       if(dx*dx+dz*dz<=cr*cr) S.fogGrid[gz*FOG_N+gx]=1;
     }
-    if(Math.hypot(wx-_fogLastX, wz-_fogLastZ)>=1.6||rad>78){
+    if(Math.hypot(wx-_fogLastX, wz-_fogLastZ)>=1.6){
       punchFogMist(wx,wz,rad);
       _fogLastX=wx; _fogLastZ=wz;
     }
@@ -18347,7 +18413,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(!running||ended) return;
     if(paused&&!fullMapOpen){panel.style.display="none";saveGame();}
     fullMapOpen=(force!==undefined)?!!force:!fullMapOpen;
-    if(fullMapOpen)cancelDpadPress(getActiveGamepad());
+    if(fullMapOpen)releaseInputs();
     fullMapModal.classList.toggle("open",fullMapOpen);
     paused=fullMapOpen;
     Aud.pause(paused);
@@ -19134,7 +19200,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     ghost.userData={ghostMat, frameMat};
     scene.add(ghost);
     const rb=$("buildRotBtn"); if(rb) rb.style.display="block";
-    say("Build mode: "+b.name+" · R / Wheel rotate · Click / E place · Esc cancel.",2600);
+    say("Build mode: "+b.name+" · Q / R / Wheel rotate · Click / E place · Esc cancel.",2600);
   }
   function exitBuild(){
     if(ghost){ scene.remove(ghost); ghost=null; }
@@ -19196,8 +19262,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function runAction(id){
     if(id==="useBandage"){
       if((S.inv.bandage||0)<=0){ say("You have no bandages."); return; }
-      if(S.hp>=100 && S.bleed<=0){ say("Your health is already full."); return; }
-      S.inv.bandage--; S.bleed=0; S.hp=Math.min(100,S.hp+30); consumeAnimT=0.45;
+      if(S.hp>=maxHealth() && S.bleed<=0){ say("Your health is already full."); return; }
+      S.inv.bandage--; S.bleed=0; S.hp=Math.min(maxHealth(),S.hp+30); consumeAnimT=0.45;
       Aud.craft(); say("Applied bandage (+30 HP, bleeding stopped).",2600);
       if(paused) renderPanel();
       return;
@@ -19231,7 +19297,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     else if(id==="drinkBottle"){ if(S.bottleFill<=0){ say("Your waterskin is empty."); } else if(S.bottleWater===2){ S.thirst=Math.min(100,S.thirst+S.bottleFill); S.bottleFill=0; S.bottleWater=0; Aud.drink(); say("You drank clean water from your waterskin!"); } else { say("Water in waterskin is dirty! Pour it into a cauldron over a fire to boil."); } }
     else if(id==="boil"){
       if(needFire()) return;
-      pay(a.cost); S.thirst=Math.min(100,S.thirst+40); S.hp=Math.min(100,S.hp+2); S.stats.boiled++; Aud.drink();
+      pay(a.cost); S.thirst=Math.min(100,S.thirst+40); S.hp=Math.min(maxHealth(),S.hp+2); S.stats.boiled++; Aud.drink();
     }
     else if(id==="tea"){
       if(needFire()) return;
@@ -19239,7 +19305,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     else if(id==="stew"){
       if(needFire()) return;
-      pay(a.cost); S.hunger=Math.min(100,S.hunger+60); S.hp=Math.min(100,S.hp+15); S.mind=Math.min(100,S.mind+15); S.buffs.fed=150; S.stats.stew++; S.stats.cooked++; S.got.cook=true;
+      pay(a.cost); S.hunger=Math.min(100,S.hunger+60); S.hp=Math.min(maxHealth(),S.hp+15); S.mind=Math.min(100,S.mind+15); S.buffs.fed=150; S.stats.stew++; S.stats.cooked++; S.got.cook=true;
       Aud.eat(); say("A hot forest stew. You feel energized.");
     }
     else if(id==="berry"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+12); S.thirst=Math.min(100,S.thirst+3); Aud.eat(); }
@@ -19248,12 +19314,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(needFire()) return;
       pay(a.cost); S.inv.cooked++; S.got.cook=true; S.stats.cooked++; Aud.ignite(); say("Cooked meat.");
     }
-    else if(id==="cooked"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+45); S.hp=Math.min(100,S.hp+8); Aud.eat(); }
-    else if(id==="dried"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+35); S.hp=Math.min(100,S.hp+5); Aud.eat(); }
+    else if(id==="cooked"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+45); S.hp=Math.min(maxHealth(),S.hp+8); Aud.eat(); }
+    else if(id==="dried"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+35); S.hp=Math.min(maxHealth(),S.hp+5); Aud.eat(); }
     else if(id==="raw"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+22); S.mind=Math.max(0,S.mind-5); hurt(8,"The raw meat made you sick."); Aud.eat(); }
     else if(id==="cookFish"){ if(needFire()) return; pay(a.cost); S.inv.cookedFish=(S.inv.cookedFish||0)+1; S.got.cook=true; S.stats.cooked++; Aud.ignite(); say("Roasted fish ready!"); }
-    else if(id==="cookedFish"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+42); S.hp=Math.min(100,S.hp+10); Aud.eat(); }
-    else if(id==="driedFish"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+36); S.hp=Math.min(100,S.hp+6); Aud.eat(); }
+    else if(id==="cookedFish"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+42); S.hp=Math.min(maxHealth(),S.hp+10); Aud.eat(); }
+    else if(id==="driedFish"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+36); S.hp=Math.min(maxHealth(),S.hp+6); Aud.eat(); }
     else if(id==="fish"){ pay(a.cost); S.hunger=Math.min(100,S.hunger+18); hurt(6,"The raw fish made you sick."); Aud.eat(); }
     if(paused) renderPanel();
   }
@@ -19320,6 +19386,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       body=`<h3>Current game</h3>
       <div class="sf-info">${S.lives} / 3 lives &nbsp; · &nbsp; Slot ${settings.slot} &nbsp; · &nbsp; ${MODES[S.mode]} &nbsp; · &nbsp; ${DIFFS[S.diff].n} &nbsp; · &nbsp; Day ${Math.floor(S.time/DAY)+1}</div>
       <div class="sf-picks"><button id="saveNow">Save game</button><button id="goMainMenu">Save &amp; quit to menu</button></div>
+      <div id="saveError" role="alert" ${saveFailed?"":"hidden"}>
+        <p>Game not saved. Allow browser storage or free up space, then retry.</p>
+        <button id="discardSession">Quit without saving</button>
+      </div>
       <h3>Skills &nbsp; · &nbsp; ${totemsFound()}/5 totems${p?` · Fang ${Math.round(p.hp)}/${p.max}`:""}</h3>
       <div class="skill-strip">${skills}</div>
       <div class="sf-picks"><button id="openJournalBtn">Journal · ${(S.notesFound||[]).length}/${LORE_DEFS.length}</button><button id="openTrophiesBtn">Trophies · ${(S.challenges||[]).length}/${CHALLENGES.length}</button></div>
@@ -19368,7 +19438,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     on("openJournalBtn",()=>togglePanel("journal"));
     on("openTrophiesBtn",()=>togglePanel("trophies"));
     on("menuBackBtn",()=>renderMenu());
-    on("goMainMenu",()=>{saveGame();clearField();paused=false;running=false;panel.style.display="none";panel.innerHTML="";overlay.style.display="flex";renderMenu();});
+    function leaveSession(){
+      clearField();paused=false;running=false;panel.style.display="none";panel.innerHTML="";
+      overlay.style.display="flex";renderMenu();
+    }
+    on("saveNow",evt=>{if(saveGame())evt.currentTarget.textContent="Saved";});
+    on("goMainMenu",()=>{if(saveGame())leaveSession();});
+    on("discardSession",()=>{if(saveFailed)leaveSession();});
     if(!inGame)box.querySelectorAll("[data-sview]").forEach(b=>b.onclick=()=>{menuPage=b.dataset.sview;refresh();});
   }
 
@@ -19580,8 +19656,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const wakeHH=String(Math.floor(hWake)).padStart(2,"0"), wakeMM=String(Math.floor((hWake%1)*60)).padStart(2,"0");
       const realSec=Math.round(sleepHours*(DAY/24));
       const realTxt=realSec>=60?`${Math.floor(realSec/60)}m ${String(realSec%60).padStart(2,"0")}s`:`${realSec}s`;
-      const dStam=Math.min(100-Math.round(S.stam),Math.round(sleepHours*16));
-      const dHp=Math.min(100-Math.round(S.hp),Math.round(sleepHours*4));
+      const dStam=Math.min(maxStamina()-Math.round(S.stam),Math.round(sleepHours*16));
+      const dHp=Math.min(maxHealth()-Math.round(S.hp),Math.round(sleepHours*4));
       const dWarm=Math.min(100-Math.round(S.warm),Math.round(sleepHours*8));
       const dMind=Math.min(100-Math.round(S.mind),Math.round(sleepHours*6));
       const dHung=Math.round(sleepHours*2.5);
@@ -19958,7 +20034,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
     }
     if($("closePanel")) $("closePanel").addEventListener("click",()=>togglePanel());
-    if($("saveNow")) $("saveNow").addEventListener("click",evt=>{saveGame();evt.currentTarget.textContent="Saved";});
     const inspBtns=panel.querySelectorAll("[data-itemkey],[data-eq],[data-boxput],[data-boxtake],[data-devtake],[data-take]");
     inspBtns.forEach(b=>{
       b.addEventListener("mouseenter",()=>{
@@ -19987,10 +20062,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(tab&&paused&&panelTab!==tab){ panelTab=tab; settingsView=tab==="settings"?"session":"main"; gpFocusIdx=0; renderPanel(); return; }
     if(tab){ panelTab=tab; settingsView=tab==="settings"?"session":"main"; }
     paused=!paused;
-    if(paused)cancelDpadPress(getActiveGamepad());
+    if(paused)releaseInputs();
     Aud.pause(paused);
     panel.style.display=paused?"block":"none";
-    if(paused){ aiming=false; drawHeld=false; drawPower=0; gpFocusIdx=0; renderPanel(); if(document.pointerLockElement){intentionalUnlock=true;document.exitPointerLock()}saveGame(); }
+    if(paused){ gpFocusIdx=0; renderPanel(); if(document.pointerLockElement){intentionalUnlock=true;document.exitPointerLock()}saveGame(); }
     else lockPointer();
   }
   function toggleMute(){
@@ -20138,18 +20213,19 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
     }
   }
+  const rungGoal=new THREE.Vector3(),rungPole=new THREE.Vector3();
   function rungGrip(s){
     if(!s.climbMode||!s.glb.visible||s.rung==null)return;
     if(!s.grips){
       const b=s.grips={};
       s.glb.traverse(o=>{
         if(!o.isBone)return;
-        const id=o.name.toLowerCase().replace(/mixamorig|[:_]/g,'');
+        const id=o.name.toLowerCase().replace(/mixamorig|[:_.]/g,'');
         for(const side of ['l','r']){
           const p=side==='l'?'left':'right';
-          if(id===p+'hand'||id==='wrist.'+side)b[side+'Hand']=o;
-          if(id===p+'arm'||id==='upperarm.'+side)b[side+'Arm']=o;
-          if(id===p+'forearm'||id==='lowerarm.'+side)b[side+'Fore']=o;
+          if(id===p+'hand'||id==='wrist'+side)b[side+'Hand']=o;
+          if(id===p+'arm'||id==='upperarm'+side)b[side+'Arm']=o;
+          if(id===p+'forearm'||id==='lowerarm'+side)b[side+'Fore']=o;
         }
       });
     }
@@ -20157,8 +20233,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const mix=smooth(0,.55,t.topY-s.rung),phase=Math.sin((s.rung-heightAt(t.disX,t.disZ))*Math.PI/.43);
     const k=s.baseScale||1;
     for(let i=-1;i<=1;i+=2){
-      goal.set(s.x+dx*.43+dz*i*.23,s.climbY+k*(1.07+mix*(.52+i*.25*phase)),s.z+dz*.43-dx*i*.23);
-      touchPanel(i<0?'r':'l',goal,s.grips,3);
+      const side=i<0?'r':'l',b=s.grips;
+      const arm=b[side+'Arm'],fore=b[side+'Fore'],hand=b[side+'Hand'];
+      if(!arm||!fore||!hand)continue;
+      rungGoal.set(s.x+dx*.43+dz*i*.23,s.climbY+k*(1.07+mix*(.52+i*.25*phase)),s.z+dz*.43-dx*i*.23);
+      // Elbows stay below the shoulders and bend away from the ladder.
+      rungPole.set(dz*i*.65-dx*.45,-1,-dx*i*.65-dz*.45);
+      reachLimb(arm,fore,hand,rungGoal,rungPole);
     }
   }
 
@@ -20842,7 +20923,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const altar=fires.find(f=>f.permanent);if(altar)restoreRoasts(altar,world.altar);
     // Recover a part stranded in a partially opened wild crate in a legacy save.
     if(!d.extra&&S.rescueT<0&&!S.heliDown){
-      const crates=resources.filter(r=>r.type==='crate');
+      const crates=pointCrates;
       let missing=3-(S.inv.radio||0)-(bag?.inv.radio||0)-(BUNKER.crateObj.loot.radio||0)-crates.filter(r=>r.part||r.loot?.radio).length;
       for(const r of [CITADEL.altarCrate,...crates])if(missing>0&&r&&!r.part&&r.left>0&&!r.opened){r.part=true;if(r.radioProp)r.radioProp.visible=true;missing--;}
     }
@@ -21029,7 +21110,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(e.burning)(e.kind?damageAnimal:damageSavage)(e,(e.kind?2.8:3.4)*dt,"fire");
         if(e.tame&&e.alive){
           dogMeal(e,dt);
-          if(e.tame&&!e.hungry&&!e.backOff)e.hp=Math.min(e.max,e.hp+dt*((S.coltLv||1)>=4?.48:.3));
+          if(e.tame&&!e.hungry&&!e.backOff)e.hp=Math.min(e.max,e.hp+dt*fangRegen());
         }
         for(const key of sleepTimers)if(e[key]>0)e[key]=Math.max(0,e[key]-dt);
       }
@@ -21041,8 +21122,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function applySleepEffects(h){
     const dtSleep=h*(DAY/24);
     advanceSleep(dtSleep);
-    S.stam=Math.min(100,S.stam+Math.round(h*16));
-    S.hp=Math.min(100,S.hp+Math.round(h*4));
+    S.stam=Math.min(maxStamina(),S.stam+Math.round(h*16));
+    S.hp=Math.min(maxHealth(),S.hp+Math.round(h*4));
     S.warm=Math.min(100,S.warm+Math.round(h*8));
     S.mind=Math.min(100,S.mind+Math.round(h*6));
     S.hunger=Math.max(0,S.hunger-Math.round(h*2.5));
@@ -21063,7 +21144,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function touchTotem(r){
     r.left=0; depleteResource(r);
     for(const k of Object.keys(SKN)) gainXP(k,12);
-    S.hp=100; S.bleed=0; S.mind=100; Aud.ach();
+    S.hp=maxHealth(); S.bleed=0; S.mind=100; Aud.ach();
     const y=r.group.position.y+2;
     for(let i=0;i<40;i++) magic.spawn(r.x,y,r.z,(Math.random()-.5)*3,Math.random()*2.5,(Math.random()-.5)*3,1.2+Math.random());
     const n=totemsFound();
@@ -21628,7 +21709,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(!fresh) return;
       const pt=t.ref;
       if(pt.water===2){
-        S.thirst=100; S.hp=Math.min(100,S.hp+6); S.stats.boiled=(S.stats.boiled||0)+1;
+        S.thirst=100; S.hp=Math.min(maxHealth(),S.hp+6); S.stats.boiled=(S.stats.boiled||0)+1;
         pt.water=0; pt.boilT=0; pt.waterMesh.visible=false;
         if((S.inv.waterskin||0)>0){ S.bottleWater=2; S.bottleFill=100; }
         Aud.drink();
@@ -22079,7 +22160,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const take=Math.min(50,S.bottleFill);
       S.bottleFill=Math.max(0,S.bottleFill-take);
       if(S.bottleWater===2){
-        S.thirst=Math.min(100,S.thirst+55); S.hp=Math.min(100,S.hp+3); Aud.drink();
+        S.thirst=Math.min(100,S.thirst+55); S.hp=Math.min(maxHealth(),S.hp+3); Aud.drink();
         say(`Drank clean water from Waterskin (${Math.round(S.bottleFill)}% left).`,2400);
       } else {
         S.thirst=Math.min(100,S.thirst+20); Aud.drink();
@@ -22151,6 +22232,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     /* Lovitura RT/clic taie copaci/bușteni cu toporul, sparge stânci cu târnăcopul sau jupoaie cu cuțitul */
     const ht=findTarget();
     if(ht&&(ht.type==="tree"||ht.type==="log"||ht.type==="sublog"||ht.type==="rock"||ht.type==="carcass"||ht.type==="savageCarcass")){
+      attackCd/=gatherRate(ht.type);
       doInteract(ht,true);
       return;
     }
@@ -22160,6 +22242,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(sl.left<=0) continue;
         const d=dist(S.px,S.pz,sl.x,sl.z);
         if(d<=3.4&&((sl.x-S.px)*fx+(sl.z-S.pz)*fz)/Math.max(d,.01)>.48){
+          attackCd/=gatherRate("sublog");
           doInteract({type:"sublog",ref:sl},true); return;
         }
       }
@@ -22176,7 +22259,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const dot=((r.x-S.px)*fx+(r.z-S.pz)*fz)/Math.max(d,.01);
         if(dot>.52&&d<bestD){ bestD=d; bestR=r; }
       }
-      if(bestR) doInteract({type:bestR.type,ref:bestR},true);
+      if(bestR){attackCd/=gatherRate(bestR.type);doInteract({type:bestR.type,ref:bestR},true);}
     }
   }
   const arrowGeo=new THREE.CylinderGeometry(.015,.015,.9,5), UP=new THREE.Vector3(0,1,0);
@@ -23038,7 +23121,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const nf=fires.find(f=>f.life>0&&dist(ax,az,f.x,f.z)<fearR);
       if(a.tame){
         busy=true;dogMeal(a,dt);if(!a.tame)continue;
-        if(!a.hungry&&!a.backOff)a.hp=Math.min(a.max,a.hp+dt*((S.coltLv||1)>=4?.48:.3));
+        if(!a.hungry&&!a.backOff)a.hp=Math.min(a.max,a.hp+dt*fangRegen());
         dogIntent(a,ax,az,dt);dx=a.moveX;dz=a.moveZ;sp=a.pace;
       } else if(a.kind==="wolf"){
         a.flee=Math.max(0,(a.flee||0)-dt);
@@ -24715,12 +24798,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(window._lastBunkerVis!==_onSurf){
       window._lastBunkerVis=_onSurf;
       lake.visible=_onSurf;
+      for(const group of landmarkGroups)group.visible=_onSurf;
       for(const mesh of scene.children)if(mesh.isInstancedMesh)mesh.visible=_onSurf;
       if(typeof rtForestMeshes!=="undefined") for(const fm of rtForestMeshes) if(fm) fm.visible=_onSurf;
       for(const r of resources) if(r.group) r.group.visible=_onSurf && (r.type==="crate" || r.left>0);
     }
     if(S.inBunker){
-      hemi.intensity=0; fillLight.intensity=0; sun.intensity=0; moon.intensity=0;
+      hemi.intensity=0;fillLight.intensity=0;sun.intensity=0;moon.intensity=0;
+      if(S.flashlight&&S.flashOn){
+        hemi.color.setHex(0xe1ecff);hemi.groundColor.setHex(0x9d8775);
+        hemi.intensity=.38*_flCurDim;
+      }
       rtBounceLight.intensity=0; rtRimLight.intensity=0; rtGodRaysGroup.visible=false;
       scene.environmentIntensity=0;
       scene.background.setHex(0x000000);
@@ -24751,7 +24839,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const x=cx+rainRel[i*3], y=cy+rainRel[i*3+1], z=cz+rainRel[i*3+2];
       let _shCov=false;
       for(let si=0;si<shelters.length;si++){ const sh=shelters[si]; const dx=x-sh.x, dz=z-sh.z; if(dx*dx+dz*dz<6.0){ _shCov=true; break; } }
-      if(S.inBunker || insideCabin(x,z) || _shCov){
+      if(insideCabin(x,z) || _shCov){
         rainPos[i*6]=0; rainPos[i*6+1]=-999; rainPos[i*6+2]=0;
         rainPos[i*6+3]=0; rainPos[i*6+4]=-999; rainPos[i*6+5]=0;
         continue;
@@ -24901,7 +24989,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(bag&&Math.random()<dt*4) magic.spawn(bag.x,bag.group.position.y+.6,bag.z,(Math.random()-.5)*.4,1.2,(Math.random()-.5)*.4,1.4);
     sparks.update(dt); smoke.update(dt); magic.update(dt); bloodPS.update(dt);
     const fa=clamp((1-nightK)*(1-S.rain*1.4),0,1)*.88*(S.winter?0:1);
-    ffMat.opacity=fa; fireflies.visible=fa>.02;
+    ffMat.opacity=fa; fireflies.visible=!S.inBunker&&fa>.02;
     if(fireflies.visible){
       for(let i=0;i<FF;i++){
         const x=cp.x+Math.sin(sec*.25+i*12.9)*16+Math.sin(i*3.1)*7, z=cp.z+Math.cos(sec*.21+i*7.7)*16+Math.cos(i*5.3)*7;
@@ -26485,7 +26573,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const isMeleeForBlk=(heldWeapon()||S.equip==="axe"||S.equip==="pick"||S.equip==="knife"||S.equip==="spear");
     blockHeld=!!(aiming&&isMeleeForBlk&&!climbState&&!S.swimming);
     if(blockHeld) blockT+=dt; else blockT=0;
-    const dodgeStep=dodgeT>0?12.5*dt:0;
+    const dodgeStep=12.5*Math.min(dt,dodgeT);
     dodgeT=Math.max(0,dodgeT-dt);
     for(let wi=bossShockwaves.length-1;wi>=0;wi--){
       const sw=bossShockwaves[wi];
@@ -26559,7 +26647,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(S.hunger<=0||S.thirst<=0) speed*=.8;
     if(canRun){ S.stam=Math.max(0,S.stam-(swimming?11:13)*(S.buffs.fed>0?.5:1)*dt); }
     else if(swimming&&moving){ S.stam=Math.max(0,S.stam-2.6*dt); }
-    else S.stam=Math.min(150,S.stam+(moving?9:18)*dt);
+    else S.stam=Math.min(maxStamina(),S.stam+(moving?9:18)*dt);
     const ox=S.px, oz=S.pz;
     const dx=Math.cos(S.yaw)*mx-Math.sin(S.yaw)*mz, dz=-Math.sin(S.yaw)*mx-Math.cos(S.yaw)*mz;
     let nx=S.px+dx*speed*dt+dodgeDx*dodgeStep, nz=S.pz+dz*speed*dt+dodgeDz*dodgeStep;
@@ -26761,6 +26849,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(nearFire) wr+=4;
     if(torchLit) wr+=1.2;
     if(inWater) wr-=S.winter?3:1.6;
+    if(wr<0&&S.challenges.includes("blood1"))wr*=.9;
     S.warm=clamp(S.warm+wr*dt,0,100);
     if(S.warm<=0) hurt(1.5*dt,"You froze to death.");
     if(S.hunger<=0) hurt(.8*dt,"You starved to death.");
@@ -26782,9 +26871,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(S.hp>0&&S.hp<40&&warnT<=0){ say("You are bleeding. Craft a bandage (herbs + hide).",3000); warnT=20; }
     }
     if(S.hp<=0&&!ended){loseLife();return;}
-    if(S.hunger>40&&S.thirst>40&&S.warm>40&&S.hp<100){
+    if(S.hunger>40&&S.thirst>40&&S.warm>40&&S.hp<maxHealth()){
       let reg=.5; if(S.buffs.fed>0) reg+=1; if(totemsFound()>=5) reg+=.5;
-      S.hp=Math.min(100,S.hp+reg*dt);
+      S.hp=Math.min(maxHealth(),S.hp+reg*dt);
     }
     spoilMeat(dt);
     if(S.hp<=0&&!ended){loseLife();return;}
@@ -26830,9 +26919,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(interactPressed){
       if(!target&&S.equip!=="fist"){ stowHeldItem(); }
       else { doInteract(target,true); }
-      interactPressed=false; intCd=.38;
+      interactPressed=false; intCd=.38/gatherRate(target?.type);
     }
-    else if(interactHeld&&intCd<=0){ doInteract(target,false); intCd=.38; }
+    else if(interactHeld&&intCd<=0){ doInteract(target,false); intCd=.38/gatherRate(target?.type); }
       if(shot)return;
     if(sleepAnim){
       const sf=$("sleepFade");
@@ -26917,7 +27006,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       return;
     }
     if(ended) return;
-    if(godMode){ S.hp=100; S.hunger=100; S.thirst=100; S.warm=100; S.oxygen=100; S.stam=150; S.mind=100; S.bleed=0; }
+    if(godMode){ S.hp=maxHealth(); S.hunger=100; S.thirst=100; S.warm=100; S.oxygen=100; S.stam=maxStamina(); S.mind=100; S.bleed=0; }
     if(target){ hint.textContent=gpActive?target.label.replace(/^E — /,"X — "):target.label; hint.style.display="block"; }
     else if(S.equip==="item"&&S.heldItem==="waterskin"){
       const wSt=S.bottleFill>0?(S.bottleWater===2?`clean ${Math.round(S.bottleFill)}%`:`unboiled ${Math.round(S.bottleFill)}%`):"empty";
@@ -27822,7 +27911,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(window._shCullT>0.38){
       window._shCullT=0; syncUltraRTShadows(S.px, S.pz);
       for(let si=0;si<sublogs.length;si++){ const sl=sublogs[si]; if(sl&&sl.group&&sl.left>0) sl.group.visible=!S.inBunker&&dist(sl.x,sl.z,S.px,S.pz)<64; }
-      for(let ri=0;ri<resources.length;ri++){ const rc=resources[ri]; if(rc&&rc.type==="crate"&&rc.group) rc.group.visible=!S.inBunker&&dist(rc.x,rc.z,S.px,S.pz)<115; }
+      for(const rc of pointCrates)if(rc.group)rc.group.visible=!S.inBunker&&dist(rc.x,rc.z,S.px,S.pz)<115;
     }
     hudTimer+=dt;
     if(hudTimer>.12){
@@ -27867,11 +27956,43 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Salvare ---- */
   window.addEventListener("pagehide",()=>saveGame());
+  function packResource(r){
+    if(r.stump)return [r.falling?4:r.left,"log",0,r.fallDir||0,r.growAt];
+    if(r.type==="crate")return [r.left,r.type,r.part?1:0,null,r.opened?r.loot:null];
+    if(r.type==="bush"&&!r.left)return [0,r.type,0,null,r.growAt];
+    if(r.type==="mush"&&!r.left)return [0,r.type,0,r.regrow];
+    // The original numeric representation suffices for simple resource counts.
+    return r.left;
+  }
+  function resourceRows(rows){
+    if(!Array.isArray(rows))return [];
+    // Earlier versions scattered a variable number of sticks and stones.
+    // Realign typed records by kind so shifted indices cannot move or erase loot.
+    const kind=type=>type==="log"?"tree":type;
+    if(!rows.some((v,i)=>Array.isArray(v)&&v[1]&&kind(v[1])!==resources[i]?.type))return rows;
+    const byKind=new Map(),aligned=[];
+    for(let i=0;i<resources.length;i++){
+      const type=resources[i].type;
+      if(!byKind.has(type))byKind.set(type,[]);
+      byKind.get(type).push(i);
+    }
+    const next=new Map();
+    rows.forEach((v,i)=>{
+      if(!Array.isArray(v)||!v[1]){if(i<resources.length&&resources[i].type!=="crate")aligned[i]=v;return;}
+      const type=kind(v[1]),index=next.get(type)||0;
+      const dest=byKind.get(type)?.[index];
+      if(dest!==undefined)aligned[dest]=v;
+      next.set(type,index+1);
+    });
+    return aligned;
+  }
+  let saveFailed=false;
   function saveGame(){
-    if(!running||ended) return;
+    if(!running||ended)return false;
     try{
       localStorage.setItem(slotKey(settings.slot),JSON.stringify({
-        worldId,S,platform:packTower(),extra:saveWorld(), res:resources.map(r=>r.stump?[r.falling?4:r.left,"log",0,r.fallDir||0,r.growAt]:r.type==="crate"?[r.left,r.type,r.part?1:0,null,r.opened?r.loot:null]:r.type==="bush"&&!r.left?[0,"bush",0,null,r.growAt]:[r.left,r.type,0,r.left<=0?r.regrow:null]),
+        worldId,S,platform:packTower(),extra:saveWorld(),res:resources.map(packResource),
+        forestTimber:sublogs.filter(l=>l.isForestLog).map(l=>l.left),
         timber:sublogs.filter(l=>!l.isForestLog&&l.left>0).map(l=>[l.x,l.z,l.group.rotation.y,l.left]),
         fires:fires.filter(f=>!f.permanent).map(f=>[f.x,f.z,f.life,f.roasts.map(packRoast)]),
         shel:shelters.map(s=>[s.x,s.z,s.rot]),
@@ -27886,7 +28007,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         bag:bag?[bag.x,bag.z,bag.inv,bag.gear,bag.inside]:null,
         wp:waypoint, wt:[rainTarget,fogTarget]
       }));
-    }catch(e){}
+      saveFailed=false;
+    }catch(e){
+      if(!saveFailed)say("Game not saved. Check browser storage and try again.",6000);
+      saveFailed=true;
+    }
+    const warning=$("saveError");
+    if(warning)warning.hidden=!saveFailed;
+    if($("saveNow"))$("saveNow").textContent=saveFailed?"Retry save":"Save game";
+    return !saveFailed;
   }
   function slotData(n){ try{ return JSON.parse(localStorage.getItem(slotKey(n))); }catch(e){ return null; } }
   function assignRadioPartsForNewGame(){
@@ -27898,7 +28027,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     const wildCrates=[];
     for(const r of resources){
-      if(r.type!=="crate") continue;
+      if(r.type!=="crate")continue;
       r.hasPart=false;
       r.part=false;
       restoreResource(r);
@@ -27917,6 +28046,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
   }
   function resetWorld(){
+    releaseInputs();
+    saveFailed=false;
+    stopFishing();
+    dodgeT=dodgeCd=hitStopT=0;
+    for(const {m} of bossShockwaves){ scene.remove(m);m.geometry.dispose();m.material.dispose(); }
+    bossShockwaves.length=0;
     for(const b of remains)scene.remove(b.group);
     remains.length=0;busyResources.clear();hornCD=0;warHorn.visible=true;
     swimBlend=swimMoveBlend=swimPhase=swimPitch=0;
@@ -27972,7 +28107,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       resetWorld();
       const base=newState(), saved=d.S;
       S=Object.assign(base,saved);
-      if(saved.stats?.played==null){S.stats.legacyClock=true;S.stats.played=0;}
       const defaults=newState();
       for(const key of Object.keys(defaults)){
         const value=S[key], fallback=defaults[key];
@@ -27980,12 +28114,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           S[key]=Object.assign({},fallback,value&&typeof value==="object"&&!Array.isArray(value)?value:{});
         }
       }
-      S.inv=Object.assign(defaults.inv,saved.inv&&typeof saved.inv==="object"?saved.inv:{});
-      S.got=Object.assign(defaults.got,saved.got&&typeof saved.got==="object"?saved.got:{});
-      S.stats=Object.assign(defaults.stats,saved.stats&&typeof saved.stats==="object"?saved.stats:{});
-      S.sk=Object.assign(defaults.sk,saved.sk&&typeof saved.sk==="object"?saved.sk:{});
-      S.buffs=Object.assign(defaults.buffs,saved.buffs&&typeof saved.buffs==="object"?saved.buffs:{});
-      S.ach=Array.isArray(saved.ach)?saved.ach.filter(x=>typeof x==="string"):[];
+      if(saved.stats?.played==null){S.stats.legacyClock=true;S.stats.played=0;}
+      for(const k of ["ach","challenges","notesFound"]){
+        S[k]=Array.isArray(saved[k])?[...new Set(saved[k].filter(x=>typeof x==="string"))]:[];
+      }
+      if(!Array.isArray(S.reached))S.reached=[];
       for(const k of Object.keys(defaults.inv)) S.inv[k]=Math.max(0,Math.min(Number.MAX_SAFE_INTEGER,Math.floor(safeNumber(S.inv[k],defaults.inv[k]))));
       for(const k of Object.keys(defaults.stats)) S.stats[k]=Math.max(0,safeNumber(S.stats[k],defaults.stats[k]));
       for(const k of Object.keys(defaults.sk)) S.sk[k]=Math.max(0,safeNumber(S.sk[k],defaults.sk[k]));
@@ -27993,7 +28126,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       for(const k of ["hp","hunger","thirst","warm","stam","mind","armor","bleed","spoil","time","px","py","pz","yaw","pitch","vy","torchT","rain","fog","reveal","respawns","dayIdx","rescueT"]){
         if(!Number.isFinite(S[k])) S[k]=defaults[k];
       }
-      S.hp=clamp(S.hp,0,100); S.hunger=clamp(S.hunger,0,100); S.thirst=clamp(S.thirst,0,100); S.warm=clamp(S.warm,0,100); S.stam=clamp(S.stam,0,150); S.mind=clamp(S.mind,0,100); S.armor=clamp(S.armor,0,140); S.bleed=clamp(S.bleed,0,3);
+      S.hp=clamp(S.hp,0,maxHealth()); S.hunger=clamp(S.hunger,0,100); S.thirst=clamp(S.thirst,0,100); S.warm=clamp(S.warm,0,100); S.stam=clamp(S.stam,0,maxStamina()); S.mind=clamp(S.mind,0,100); S.armor=clamp(S.armor,0,140); S.bleed=clamp(S.bleed,0,3);
       S.spoil=clamp(S.spoil,0,300); S.time=Math.max(0,S.time); S.respawns=clamp(Math.floor(S.respawns),0,3); S.dayIdx=Math.max(0,Math.floor(S.dayIdx));
       S.lives=Number.isFinite(saved.lives)?clamp(Math.floor(saved.lives),0,3):3-S.respawns;
       S.respawns=3-S.lives;S.deathPending=!!S.deathPending||!S.lives;
@@ -28002,12 +28135,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       S.px=clamp(S.px,-RADIUS+1,RADIUS-1); S.pz=clamp(S.pz,-RADIUS+1,RADIUS-1); S.py=clamp(S.py,-10,25); S.pitch=clamp(S.pitch,-1.45,1.45);
       S.axe=!!S.axe; S.pick=!!S.pick; S.knife=!!S.knife; S.spear=!!S.spear; S.bow=!!S.bow; S.rod=!!S.rod; S.coat=!!S.coat; S.armorMade=!!S.armorMade;
       restoreDpad(saved);
-      if(!S.dur) S.dur={axe:S.axe?28:0,pick:S.pick?28:0,knife:S.knife?22:0,spear:S.spear?24:0,bow:S.bow?26:0,rod:S.rod?60:0};
-      if(!S.durMax) S.durMax={axe:28,pick:28,knife:22,spear:24,bow:26,rod:60};
-      if(!DIFFS[S.diff]) S.diff="normal"; if(!MODES[S.mode]) S.mode="classic";
+      // Legacy slots may predate tool durability. Keep owned tools usable.
+      if(!saved.dur){
+        for(const k of Object.keys(defaults.dur))if(S[k])S.dur[k]=S.durMax[k];
+      }
+      if(!Object.hasOwn(DIFFS,S.diff)) S.diff="normal"; if(!Object.hasOwn(MODES,S.mode)) S.mode="classic";
       S.crouch=!!S.crouch; S.climbed=!!S.climbed; S.winter=!!S.winter; S.blood=!!S.blood; S.heliDown=!!S.heliDown;
       $("touchCrouch")?.classList.toggle("on",!!S.crouch);
-      (Array.isArray(d.res)?d.res:[]).forEach((v,i)=>{
+      resourceRows(d.res).forEach((v,i)=>{
         const r=resources[i]; if(!r) return;
         const left0=Array.isArray(v)?v[0]:v, type=Array.isArray(v)?v[1]:null;
         if(type==="log"&&r.type==="tree"){
@@ -28034,6 +28169,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           if(Number.isFinite(v?.[4]))r.growAt=v[4];
           if(r.growAt<=S.time)restoreResource(r);
         }else if(r.type!=="log"&&r.left<=0&&v?.[3]>0)r.regrow=v[3];
+      });
+      if(Array.isArray(d.forestTimber))sublogs.filter(l=>l.isForestLog).forEach((l,i)=>{
+        const count=d.forestTimber[i];
+        if(!Number.isFinite(count))return;
+        l.left=clamp(count,0,l.max);
+        l.group.visible=l.left>0;l.col.mode=l.left?"player":"disabled";
       });
       if(Array.isArray(d.timber))for(const l of d.timber){
         if(Array.isArray(l)&&l.length===4&&l.every(Number.isFinite)&&l[3]>0)splitPiece(l[0],l[1],l[2],Math.min(l[3],2));
@@ -28180,7 +28321,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   function renderMenu(view="main"){
     overlayBox.dataset.area=panelTab+"|"+settingsView;
-    const hasSave=!!slotData(settings.slot);
+    const savedSlot=slotData(settings.slot),hasSave=!!savedSlot?.S;
     if(view==="settings"){
       overlayBox.className="wide-box";
       overlayBox.innerHTML=optionMarkup(false,menuPage);
@@ -28205,13 +28346,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       <h1>Silent <em>Forest</em></h1>
     <p class="menu-sub"><svg viewBox="0 0 50 26"><path d="M1 23 15 5 21 13 29 2 48 23H1M10 13l5 2 4-3 3 2 7-5 6 2"/></svg>Wilderness survival</p>
       <div class="menu-stack">
-        ${hasSave?`<button type="button" id="continueButton" class="primary"><span>${slotData(settings.slot)?.S?.lives===0?"Game Over · Summary":"Continue"}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></button>`:""}
+        ${hasSave?`<button type="button" id="continueButton" class="primary"><span>${savedSlot.S.lives===0?"Game Over · Summary":"Continue"}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></button>`:""}
         <button type="button" id="startButton" class="${hasSave?"":"primary"}"><span>New Game</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6-6 6 6-6 6"/></svg></button>
         <button type="button" id="menuSettingsBtn"><span>Settings</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M3 12h9m4 0h5M7 4v4h4V4zm6 12v4h4v-4zm-1-6v4h4v-4z"/></svg></button>
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       <div class="menu-meta">${MODES[settings.mode]} · ${DIFFS[settings.diff].n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>
-      <small class="menu-version">Version: Beta 0.4</small>`;
+      <small class="menu-version">Version: Beta 0.5</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>showStoryIntro());
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
@@ -28234,8 +28375,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     updateStatsUI(); updateObjective(); drawMap(); renderHotbar();
     if(S.deathPending){deathPanel();return;}
     if(sequence[S.sequence]){startShot(S.sequence);return;}
-    saveGame();
-    say(load?"Welcome back.":S.mode==="endless"?"Dawn rises over Silent Forest. This time, the night never truly ends...":"Dawn rises over Silent Forest. You have one full day to prepare.",4200);
+    if(saveGame())say(load?"Welcome back.":S.mode==="endless"?"Dawn rises over Silent Forest. This time, the night never truly ends...":"Dawn rises over Silent Forest. You have one full day to prepare.",4200);
     lockPointer();
   }
   function endGame(kind){
@@ -28400,7 +28540,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(storyOpen&&(e.code==="Enter"||e.code==="Space"||e.code==="Escape")){e.preventDefault();dismissStoryAndStart();return}
     if(!running) return;
     if(e.code==="Escape"&&buildMode){ exitBuild(); say("Building canceled."); return; }
-    if(storyOpen&&(e.code==="Enter"||e.code==="Space"||e.code==="Escape")){ e.preventDefault(); dismissStoryAndStart(); return; }
     if(e.code==="Tab"||e.code==="KeyC"||e.code==="KeyI") togglePanel("bag");
     else if(e.code==="KeyP"||e.code==="F2"){ e.preventDefault(); toggleGodMode(); }
     else if(e.code==="F3"){ e.preventDefault(); toggleDevFly(); }
@@ -28411,10 +28550,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     else if(e.code==="Space") jump();
     else if(e.code==="KeyH") recallFang();
     else if(e.code==="KeyF") attack();
-    else if(e.code==="KeyQ") quickEat();
+    else if(e.code==="KeyQ"&&!buildMode) quickEat();
     else if(e.code==="KeyG"){
-      const _hasBait=(S.inv.raw>0||S.inv.cooked>0||S.inv.rawFish>0||S.inv.cookedFish>0);
-      if(_hasBait) tossMeatBait(null);
+      if(pickPetFood()) tossMeatBait(null);
       else if(waypoint)pinAt();else pinAt(S.px,S.pz);
     }
     else if(e.code==="KeyN"){
@@ -28430,9 +28568,20 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     else if(/^Digit[0-9]$/.test(e.code)){ const o=syncHotbarOrder(), idx=(+e.code.slice(5)+9)%10; if(o[idx]) equip(o[idx]); }
   });
   addEventListener("keyup",e=>{ keys[e.code]=false; if(e.code==="KeyE") interactHeld=false; });
-  addEventListener("blur",()=>{ for(const k in keys) keys[k]=false; interactHeld=false; });
+  function releaseInputs(){
+    for(const k in keys)keys[k]=false;
+    interactPressed=interactHeld=mouseAim=mouseDown=aiming=drawHeld=blockHeld=false;
+    drawPower=blockT=gpMove.x=gpMove.y=0;
+    gpSprint=gpSprintToggle=gpBtnHoldA=gpPrevR2=false;
+    lookId=null;
+    if(vpadEnabled)resetVirtualPadInputs();
+    cancelDpadPress(getActiveGamepad());
+  }
+  addEventListener("blur",releaseInputs);
   document.addEventListener("visibilitychange",()=>{
-    if(document.hidden){ saveGame(); if(!shot&&running&&!paused&&!ended) togglePanel(); }
+    if(!document.hidden)return;
+    if(!shot&&running&&!paused&&!ended&&!S.deathPending)togglePanel();
+    else{releaseInputs();saveGame();}
   });
   let intentionalUnlock=false;
   document.addEventListener("pointerlockchange",()=>{
@@ -28500,7 +28649,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     axes:[0,0,0,0],
     buttons:Array.from({length:17},()=>({pressed:false,value:0}))
   };
-  let vpadEnabled=false, physGpActive=false;
+  let vpadEnabled=false, vpadHidden=false, physGpActive=false;
   function isTouchMobile(){
     return coarse || ((navigator.maxTouchPoints>0 || "ontouchstart" in window) && Math.min(innerWidth,innerHeight)<=900);
   }
@@ -28517,9 +28666,20 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function syncVirtualPadMode(announce){
     const wantVpad=isTouchMobile() && !physGpActive;
+    const switching=wantVpad!==vpadEnabled;
+    if(vpadEnabled&&!wantVpad)resetVirtualPadInputs();
     vpadEnabled=wantVpad;
     document.body.classList.toggle("vpad-active", wantVpad);
     const anyPad=physGpActive || wantVpad;
+    if(gpActive&&(!anyPad||switching)){
+      cancelDpadPress(null);
+      gpSprint=gpSprintToggle=gpPrevR2=gpBtnHoldA=false;
+      gpMove.x=gpMove.y=0;
+      interactHeld=!!keys.KeyE;
+      aiming=mouseAim;
+      if(!mouseDown){drawHeld=false;drawPower=0;}
+      for(const i in gpPrev)gpPrev[i]=false;
+    }
     if(anyPad!==gpActive){
       gpActive=anyPad;
       document.body.classList.toggle("gamepad-active", anyPad);
@@ -28528,7 +28688,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       say(physGpActive?"Bluetooth gamepad connected — virtual controller hidden.":"Gamepad disconnected — virtual Xbox controller restored.",3000);
     }
   }
+  const resetTouches=[];
   function resetVirtualPadInputs(){
+    for(const reset of resetTouches)reset();
     vpadState.axes[0]=vpadState.axes[1]=vpadState.axes[2]=vpadState.axes[3]=0;
     for(const b of vpadState.buttons){ b.pressed=false; b.value=0; }
     document.querySelectorAll("#touchControls .vp-on").forEach(el=>el.classList.remove("vp-on"));
@@ -28540,6 +28702,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const el=$(elId), knob=$(knobId);
     if(!el||!knob) return;
     let tid=null;
+    resetTouches.push(()=>{tid=null;});
     const upd=t=>{
       const r=el.getBoundingClientRect(), cx=r.left+r.width/2, cy=r.top+r.height/2;
       const max=r.width*0.38;
@@ -28574,6 +28737,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   document.querySelectorAll("#touchControls [data-vpbtn]").forEach(btn=>{
     const idx=+btn.dataset.vpbtn;
     const touches=new Set();
+    resetTouches.push(()=>touches.clear());
     const setDown=down=>{
       vpadState.buttons[idx].pressed=down;
       vpadState.buttons[idx].value=down?1:0;
@@ -28664,8 +28828,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(physGpActive){ physGpActive=false; syncVirtualPadMode(true); }
     if(vpadEnabled){
       const hidePad=!running || paused || storyOpen;
-      document.body.classList.toggle("vpad-hidden", hidePad);
-      if(hidePad) resetVirtualPadInputs();
+      if(vpadHidden!==hidePad){
+        vpadHidden=hidePad;
+        document.body.classList.toggle("vpad-hidden",hidePad);
+        if(hidePad)resetVirtualPadInputs();
+      }
       return vpadState;
     }
     return null;
@@ -28894,7 +29061,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     const gpStickMoving=Math.hypot(gpMove.x,gpMove.y)>=0.12;
     if(bL3Just){
-      if(!gpStickMoving){ toggleWaypointHere(); }
+      // L3 is the advertised dodge during the chief's shockwave.
+      if(citadelBossRef?.slamWindup>0||bossShockwaves.length)triggerDodge();
+      else if(!gpStickMoving){ toggleWaypointHere(); }
       else { gpSprintToggle=!gpSprintToggle; if(gpSprintToggle) S.crouch=false; }
     }
     if(!gpStickMoving||S.stam<=0||S.crouch) gpSprintToggle=false;
@@ -28919,7 +29088,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       else if(bR2Just||bR2Hold||bY) attack();
       if(!mouseDown){ drawHeld=false; drawPower=0; }
     }
-    if(gpJust(gp,10)){ triggerDodge(); }
     if(bB){
       if(buildMode){ exitBuild(); say("Building canceled."); }
       else if(S.equip!=="fist"){ dropHeldItem(); }
@@ -29103,7 +29271,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         wildInside
       };
     },
-    equipSteelAxe(){ S.inv.axe=Math.max(1,S.inv.axe||0); S.axe=true; S.steelAxe=true; S.equip="axe"; if(typeof syncToolVisuals==="function") syncToolVisuals(); },
+    equipSteelAxe(){ S.inv.axe=Math.max(1,S.inv.axe||0); S.axe=true; S.steelAxe=true; S.equip="axe"; syncHotbar(); },
     buildFireAt(x,z){ return buildFire(x,z,FIRE_MAX); }
   };
   /* ---- Bucla de randare + Adaptive DRS + Background Tab Pause ---- */
