@@ -9359,6 +9359,29 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   }
   const lake = mesh(lakeGeo, waterMat, scene, false);
   lake.position.set(0,0,0);
+  // Use the still waterline for locomotion. Waves move the swimmer, never the thresholds.
+  const KNEE_DEPTH=.48, SWIM_ENTER=.96, SWIM_EXIT=.86, FLOAT_DEPTH=1.12;
+  function playerGroundY(x,z){
+    const h=heightAt(x,z);
+    // Match the visible terrain triangles in water and blend back to dry-land footing.
+    return h>=.5?h:h+(surfaceY(x,z)-h)*smooth(.5,0,h);
+  }
+  function waveVertexY(i){
+    const {position,aDepth}=lakeGeo.attributes;
+    const x=position.getX(i),z=position.getZ(i),t=waterU.uTime.value;
+    const amp=(.045+.055*clamp(waterU.uWind.value-1,0,1.5))*smooth(0,.85,aDepth.getX(i));
+    return amp*(Math.sin(x*.32+t*1.55+z*.18)+.75*Math.cos(z*.41-t*1.25+x*.14)+.45*Math.sin((x-z)*.22+t*2.1));
+  }
+  function waterSurfaceAt(x,z){
+    // Interpolate the same displaced triangle as waterMat, including shallow attenuation.
+    const {width,widthSegments:n}=lakeGeo.parameters, stride=n+1;
+    const u=(x/width+.5)*n,v=(z/width+.5)*n,i=Math.floor(u),j=Math.floor(v);
+    const a=u-i,b=v-j,k=i+j*stride;
+    const wave=a+b<=1
+      ? waveVertexY(k)*(1-a-b)+waveVertexY(k+1)*a+waveVertexY(k+stride)*b
+      : waveVertexY(k+stride+1)*(a+b-1)+waveVertexY(k+stride)*(1-a)+waveVertexY(k+1)*(1-b);
+    return lake.position.y+wave;
+  }
   const reflectionCamera=new THREE.PerspectiveCamera(),mirrorMat=new THREE.Matrix4(),rv=new THREE.Vector3(),ra=new THREE.Vector3(),mirFrustum=new THREE.Frustum(),mirrorPlane=new THREE.Plane(),mirrorClip=new THREE.Vector4(),mirrorQ=new THREE.Vector4(),lastMirrorRot=new THREE.Quaternion(),lastMirrorPos=new THREE.Vector3();
   const wetBounds=Array.from(waterTiles.values());
   let hadWater=false,farWater=false,mirrorStamp=-1,mirrorSun=0,mirrorLamp=false,mirrorFov=0;
@@ -14541,7 +14564,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   /* ---- Model 3D complet al jucătorului cu articulații (șold/genunchi, umăr/cot, cap) pentru 3PS ---- */
   /* thirdPerson inițializat sus lângă settings */
   let playerFaceYaw=0, walkBlend=0, climbState=null, climbPhase=0, climbStepT=0, activeTower=null, fallPeakY=0;
-  let crouchBlend=0, swimMoveBlend=0, swimPhase=0;
+  let crouchBlend=0, swimBlend=0, swimMoveBlend=0, swimPhase=0, swimPitch=0;
   const _pV1=new THREE.Vector3(), _pV2=new THREE.Vector3(), _pV3=new THREE.Vector3(), _pV4=new THREE.Vector3();
   const _pV5=new THREE.Vector3(), _pV6=new THREE.Vector3(), _pV7=new THREE.Vector3();
   const _pM4=new THREE.Matrix4(), _pQ1=new THREE.Quaternion(), _pQ2=new THREE.Quaternion(), _pQ3=new THREE.Quaternion();
@@ -24327,8 +24350,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(sw.r>=sw.maxR){ scene.remove(sw.m); sw.m.geometry.dispose(); sw.m.material.dispose(); bossShockwaves.splice(wi,1); }
     }
     const _cabG=S.inBunker?-999:cabinFloorAt(S.px,S.pz);
-    const groundHere=S.inBunker ? bunkerFloorY : Math.max(heightAt(S.px,S.pz), _cabG);
-    const inWater=!S.inBunker&&groundHere<0&&!S.climbed&&!climbState;
+    const groundHere=S.inBunker ? bunkerFloorY : Math.max(playerGroundY(S.px,S.pz), _cabG);
+    const canGetWet=!devFly&&!S.inBunker&&!S.climbed&&!climbState;
+    const depth=canGetWet?Math.max(0,lake.position.y-Math.max(groundHere,S.py)):0;
+    const inWater=depth>0;
+    const swimThreshold=S.swimming?SWIM_EXIT:SWIM_ENTER;
+    let swimming=depth>=swimThreshold, waterY=lake.position.y, shallowSwim=0;
     for(let ri=0;ri<waterRipples.length;ri++){ if(waterRipples[ri].z<10) waterRipples[ri].z+=dt; }
     if(inWater&&S.py<0.35){
       const rInt=moving?(wantRun?0.22:0.34):0.85;
@@ -24368,11 +24395,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
       }
     }
-    const swimming=!devFly&&!S.inBunker&&groundHere<-0.62&&!S.climbed&&!climbState;
-    S.swimming=swimming;
-    const canRun=wantRun&&S.stam>0&&moving&&!S.climbed&&!S.crouch&&(!inWater||swimming);
-    let speed=swimming?(canRun?5.6:3.2):(canRun?9.6:S.crouch?2.6:4.4);
-    if(inWater&&!swimming) speed*=.68;
+    const canRun=wantRun&&S.stam>0&&moving&&!S.climbed&&!S.crouch;
+    const wade=swimming?1:smooth(KNEE_DEPTH,SWIM_EXIT,depth);
+    const landSpeed=canRun?9.6:S.crouch?2.6:4.4;
+    const swimSpeed=canRun?5.6:3.2;
+    const wadeSpeed=S.crouch&&!swimming?landSpeed*.68:swimSpeed;
+    let speed=THREE.MathUtils.lerp(landSpeed,wadeSpeed,wade);
+    const gait=speed/landSpeed;
     if(S.climbed) speed=S.crouch?1.5:2.5;
     if(S.hunger<=0||S.thirst<=0) speed*=.8;
     if(canRun){ S.stam=Math.max(0,S.stam-(swimming?11:13)*(S.buffs.fed>0?.5:1)*dt); }
@@ -24381,6 +24410,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const ox=S.px, oz=S.pz;
     const dx=Math.cos(S.yaw)*mx-Math.sin(S.yaw)*mz, dz=-Math.sin(S.yaw)*mx-Math.cos(S.yaw)*mz;
     let nx=S.px+dx*speed*dt+dodgeDx*dodgeStep, nz=S.pz+dz*speed*dt+dodgeDz*dodgeStep;
+    if(!canGetWet) S.swimming=false;
     const climbInput=climbState?(Math.abs(mz)>.12?mz:0):0;
     if(devFly){
       climbState=null; S.climbed=false; activeTower=null; S.crouch=false; S.swimming=false; S.underwater=false;
@@ -24458,32 +24488,39 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       /* Animație lină uși (Cabană & Buncăr) */
       if(CABIN.doorPivot){ const tgt=S.cabinDoorOpen?-1.65:0; CABIN.doorPivot.rotation.y+=(tgt-CABIN.doorPivot.rotation.y)*Math.min(1,dt*7); }
       if(BUNKER.doorPivot){ const tgt=S.bunkerDoorOpen?-1.75:0; BUNKER.doorPivot.rotation.y+=(tgt-BUNKER.doorPivot.rotation.y)*Math.min(1,dt*6); }
-      let ground=S.inBunker ? bunkerFloorY : Math.max(heightAt(S.px,S.pz),cabinFloorAt(S.px,S.pz),objectSupport(S.px,S.pz));
+      let ground=S.inBunker ? bunkerFloorY : Math.max(playerGroundY(S.px,S.pz),cabinFloorAt(S.px,S.pz),objectSupport(S.px,S.pz));
       for(const d of drops)if(d.settled&&!!d.inBunker===!!S.inBunker&&(S.px-d.x)**2+(S.pz-d.z)**2<.12)ground=Math.max(ground,d.y+.1);
+      // Resolve supports and falling players at the new position before changing state.
+      const feet=grounded&&S.py<=ground+.35?ground:Math.max(ground,S.py);
+      S.swimming=swimming=canGetWet&&lake.position.y-feet>=swimThreshold;
       if(swimming){
-        const fallH=fallPeakY-Math.max(ground,-1.12);
+        waterY=waterSurfaceAt(S.px,S.pz);
+        shallowSwim=1-smooth(SWIM_EXIT,1.45,lake.position.y-ground);
+        const surfY=Math.max(ground,waterY-FLOAT_DEPTH);
+        const fallH=fallPeakY-surfY;
         if(!grounded&&fallH>3.2){
           Aud.swimStroke(true);
           say("You plunged safely into the water!",2600);
         }
-        const surfY=-1.12+Math.sin(elapsed*2.4)*.045;
-        const minSubY=ground+0.24;
+        // Keep a valid vertical range in waist-deep water, even while ascending on a crest.
+        const minSubY=Math.min(ground+.24,surfY);
+        const maxSubY=Math.min(surfY+.14,lake.position.y-SWIM_EXIT);
         const wantDiveDown=(moving&&mz>0.12&&S.pitch<-0.20)||keys.KeyZ||keys.ControlLeft;
         const wantAscend=(keys.Space||gpBtnHoldA)||(moving&&mz>0.12&&S.pitch>0.14);
         if(wantDiveDown){
           const diveRate=moving?(Math.sin(S.pitch)*speed):(-2.4);
-          S.py=clamp(S.py+diveRate*dt, minSubY, surfY+0.08);
+          S.py=clamp(S.py+diveRate*dt, minSubY, Math.min(maxSubY,surfY+.08));
         } else if(wantAscend){
           const upRate=(keys.Space||gpBtnHoldA)?2.8:Math.max(1.4, Math.sin(S.pitch)*speed);
-          S.py=clamp(S.py+upRate*dt, minSubY, surfY+0.14);
+          S.py=clamp(S.py+upRate*dt, minSubY, maxSubY);
         } else if(S.py>surfY-0.28){
           /* La suprafață: plutește lin pe valuri */
-          S.py+=(Math.max(minSubY,surfY)-S.py)*Math.min(1,dt*5.5);
+          S.py=Math.max(minSubY,S.py+(surfY-S.py)*Math.min(1,dt*5.5));
         } else {
           /* Sub apă: flotabilitate neutră ușoară, rămâne scufundat cât te uiți pe sub apă */
           S.py=clamp(S.py+0.06*dt, minSubY, surfY);
         }
-        S.underwater=(S.py+1.44)<-0.05;
+        S.underwater=S.py+1.44<waterY-(S.underwater?0:.05);
         S.vy=0; grounded=true; S.crouch=false; fallPeakY=S.py;
       } else {
         S.underwater=false;
@@ -24761,6 +24798,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     howlT-=dt;
     if(howlT<=0){ howlT=22+Math.random()*25; if(night&&!sheltered) Aud.howl(.35); }
 
+    // One continuous stroke clock for both camera modes, including turns and treading.
+    swimBlend=clamp(swimBlend+(S.swimming?1:-1)*dt*3.6,0,1);
+    const swimWeight=smooth(0,1,swimBlend);
+    const swimVelocity=S.swimming&&moving?Math.hypot(playerVx,playerVz):0;
+    const swimEase=1-Math.exp(-dt*8);
+    swimMoveBlend+=(smooth(.12,2.4,swimVelocity)-swimMoveBlend)*swimEase;
+    swimPitch+=((S.underwater?clamp(-S.pitch*.55,-.48,.52):0)-swimPitch)*swimEase;
+    if(swimBlend>0) swimPhase+=dt*(2.2+2*swimMoveBlend+2.2*smooth(3.2,5.6,swimVelocity));
+    const swimTilt=THREE.MathUtils.lerp(.22+.62*shallowSwim,1.30+swimPitch,swimMoveBlend);
+    const crawlRoll=Math.sin(swimPhase)*.32*swimMoveBlend;
+    const swimLine=Math.min(waterY,S.py+FLOAT_DEPTH)+.014*Math.cos(2*swimPhase);
     camH+=((S.crouch?1.14:1.7)-camH)*Math.min(1,dt*10);
     const toLip=climbState&&ascent?.down&&ascent.time<ascent.span&&ascent.walkYaw!=null;
     const deckStep=climbState&&ascent&&!ascent.down&&ascent.h>=(activeTower||lookout).topY;
@@ -24827,8 +24875,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     } else {
       const fwdX=-Math.sin(S.yaw), fwdZ=-Math.cos(S.yaw);
       const lookDown=Math.max(0,-S.pitch);
-      const fpFwd=S.swimming?0.30:(0.29+(canRun?0.09:0)+(S.crouch?0.10:0)+lookDown*0.10);
-      const fpUp=(S.swimming?1.46:camH)+bob+(canRun&&!S.swimming?0.05:0);
+      const fpFwd=THREE.MathUtils.lerp(.29+(canRun?.09:0)+(S.crouch?.10:0)+lookDown*.10,.30,swimWeight);
+      const fpUp=THREE.MathUtils.lerp(camH+(canRun?.05:0),1.46,swimWeight)+bob;
       camera.position.set(S.px+fwdX*fpFwd+sx,S.py+fpUp+sy,S.pz+fwdZ*fpFwd);
     }
     if(!S.inBunker && camera.position.y<-0.04){
@@ -24873,14 +24921,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const bowDraw=bowPose&&(aiming||drawHeld||swing>.01);
         let targetYaw=S.yaw+Math.PI;
         if(toLip)targetYaw=ascent.walkYaw;else if(climbState) targetYaw=activeTower?activeTower.faceYaw:Math.PI;
+        else if(S.swimming) targetYaw=swimVelocity>.12?Math.atan2(playerVx,playerVz):playerFaceYaw;
         else if(useTrueFP||bowDraw||aiming) targetYaw=S.yaw+Math.PI;
-        else if(S.swimming&&moving&&Math.hypot(dx,dz)>.05) targetYaw=Math.atan2(dx,dz);
         else if(moving&&swing<=.01&&Math.hypot(dx,dz)>.05) targetYaw=Math.atan2(dx,dz);
         let dYaw=targetYaw-playerFaceYaw;
         while(dYaw>Math.PI) dYaw-=Math.PI*2;
         while(dYaw<-Math.PI) dYaw+=Math.PI*2;
-        playerFaceYaw+=useTrueFP?dYaw:dYaw*Math.min(1,dt*(bowDraw?18:S.swimming?8.5:12));
-        playerModel.group.position.set(S.px,S.py+(S.swimming?.26:0),S.pz);
+        if(S.swimming) playerFaceYaw+=clamp(dYaw*swimEase,-5*dt,5*dt);
+        else playerFaceYaw+=useTrueFP?dYaw:dYaw*Math.min(1,dt*(bowDraw?18:12));
+        playerModel.group.position.set(S.px,S.py,S.pz);
         playerModel.group.rotation.y=playerFaceYaw;
 
         if(playerModel.glb&&playerModel.mixer){
@@ -24893,16 +24942,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             playerModel.curAct=wantAct;
           }
           crouchBlend+=((S.crouch&&!S.swimming&&!climbState?1:0)-crouchBlend)*Math.min(1,dt*11);
-          swimMoveBlend+=((S.swimming&&moving?1:0)-swimMoveBlend)*Math.min(1,dt*7);
-          if(S.swimming) swimPhase+=dt*(moving?(canRun?6.4:4.2):2.4);
-          playerModel.mixer.update(dt*(ladderWalk?1.17:climbState?0.22:(S.crouch?.72:S.swimming?.45:1)));
+          playerModel.mixer.update(dt*(ladderWalk?1.17:climbState?.22:S.swimming?.45:(S.crouch?.72:1)*gait));
           const gm=playerModel.glb, bn=playerModel.bones;
-          const tiltSwim=S.swimming&&!useTrueFP;
-          const diveTilt=S.underwater?clamp(-S.pitch*.45,-.35,.35):0;
-          const swimTilt=tiltSwim?(0.38+(0.90+diveTilt)*swimMoveBlend):0;
-          const crawlRoll=(tiltSwim&&canRun)?Math.sin(swimPhase)*0.22*swimMoveBlend:0;
-          gm.rotation.set(swimTilt, Math.PI, crawlRoll);
-          gm.position.set(0, tiltSwim?(0.18+0.56*swimMoveBlend+Math.sin(swimPhase*2)*0.025):0, 0);
+          gm.rotation.set(0,Math.PI,0);
+          gm.position.set(0,0,0);
           /* Reset finger curl unless bow IK sets it below */
           if(bn.lFingers&&!bowPose) for(let fi=0;fi<bn.lFingers.length;fi++) bn.lFingers[fi].rotation.z*=0.75;
           if(bn.rFingers&&!bowPose) for(let fi=0;fi<bn.rFingers.length;fi++) bn.rFingers[fi].rotation.z*=0.75;
@@ -24946,7 +24989,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             if(blend>=0.999) bone.quaternion.copy(_pQ2);
             else bone.quaternion.slerp(_pQ2, blend);
           };
-          const solveLimbCharIK=(upperBone, lowerBone, targetChar, poleChar, zHintUpper, zHintLower, L1=0.232, L2=0.241)=>{
+          const solveLimbCharIK=(upperBone, lowerBone, targetChar, poleChar, zHintUpper, zHintLower, L1=0.232, L2=0.241, blend=1)=>{
             if(!upperBone||!lowerBone) return;
             playerModel.group.updateMatrixWorld(true);
             upperBone.getWorldPosition(_pV4);
@@ -24963,8 +25006,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             _pV7.copy(_pV4).addScaledVector(_pV5, L1*cosA).addScaledVector(_pV6, L1*sinA);
             const uDir=_pV5.subVectors(_pV7, _pV4).clone();
             const lDir=_pV6.subVectors(targetChar, _pV7).clone();
-            setBoneCharBasis(upperBone, uDir, zHintUpper, 1);
-            setBoneCharBasis(lowerBone, lDir, zHintLower, 1);
+            setBoneCharBasis(upperBone, uDir, zHintUpper, blend);
+            setBoneCharBasis(lowerBone, lDir, zHintLower, blend);
           };
           /* Smooth skeletal crouch with dynamic ankle ground-pinning so boots never sink */
           if(crouchBlend>0.005&&!climbState&&!S.swimming){
@@ -25029,78 +25072,55 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               if(bn.rFoot) climbRot(bn.rFoot, 1, 0, 0, -0.12 - legR*0.14);
             }
           }
-          if(S.swimming&&!climbState&&!useTrueFP){
-            /* Full-body 3PS swimming: cancel Idle hip twist, head looks forward, arms reach far in front via IK, frog/flutter kick */
-            const tY=new THREE.Vector3(0, Math.cos(swimTilt), Math.sin(swimTilt));
-            const tZ=new THREE.Vector3(-Math.sin(crawlRoll), -Math.sin(swimTilt)*Math.cos(crawlRoll), Math.cos(swimTilt)*Math.cos(crawlRoll));
-            if(bn.hips) setBoneCharBasis(bn.hips, tY, tZ, 1);
-            if(bn.spine0) setBoneCharBasis(bn.spine0, tY, tZ, 1);
-            if(bn.spine) setBoneCharBasis(bn.spine, tY, tZ, 1);
-            if(bn.spine2) setBoneCharBasis(bn.spine2, tY, tZ, 1);
-            if(bn.head){
-              const hY=new THREE.Vector3(0, 0.82, 0.57);
-              const hZ=new THREE.Vector3(0, -0.57, 0.82);
-              setBoneCharBasis(bn.head, hY, hZ, 1);
+          if(swimWeight>0&&!climbState&&!useTrueFP){
+            // Pitch along travel, roll into each catch and keep the face looking ahead.
+            const w=swimWeight, m=swimMoveBlend, mix=THREE.MathUtils.lerp;
+            const axis=new THREE.Vector3(0,Math.cos(swimTilt),Math.sin(swimTilt));
+            const front=new THREE.Vector3(0,-axis.z,axis.y);
+            const twist=front.clone().applyAxisAngle(axis,crawlRoll);
+            for(const bone of [bn.hips,bn.spine0,bn.spine,bn.spine2]) setBoneCharBasis(bone,axis,twist,w);
+            const headTilt=.08+(.24+swimPitch)*m;
+            const headUp=new THREE.Vector3(0,Math.cos(headTilt),Math.sin(headTilt));
+            setBoneCharBasis(bn.neck,headUp,front,w);
+            setBoneCharBasis(bn.head,headUp,front,w);
+            // Anchor the animated neck, independent of idle hip motion and bottom clearance.
+            if(bn.neck){
+              bn.neck.getWorldPosition(_pV4);
+              gm.position.y=(swimLine-.04-_pV4.y)*w;
+              gm.position.z=-.22*m*w;
             }
-            const zHintSwim=new THREE.Vector3(1, 0, 0);
-            for(const isL of [true, false]){
-              const s=isL?1:-1;
-              const uB=isL?bn.lArm:bn.rArm, lB=isL?bn.lFore:bn.rFore, hB=isL?bn.lHand:bn.rHand;
-              if(!uB||!lB) continue;
-              playerModel.group.updateMatrixWorld(true);
-              const sh=new THREE.Vector3(); uB.getWorldPosition(sh); playerModel.group.worldToLocal(sh);
-              const scull=Math.sin(swimPhase+(isL?0:Math.PI));
-              const ix=s*(0.20+scull*0.14), iy=-0.10+Math.cos(swimPhase)*0.04, iz=0.30+scull*0.05;
-              let mx=0, my=0, mz=0, ph=swimPhase;
-              if(!canRun){
-                ph=swimPhase%(Math.PI*2);
-                mx=s*(0.08+0.32*Math.pow(0.5-0.5*Math.cos(ph), 0.85));
-                mz=0.26+0.24*Math.cos(ph-0.45);
-                my=0.02-0.11*Math.sin(ph)*(Math.sin(ph)>0?1:0.35);
-              } else {
-                ph=swimPhase+(isL?0:Math.PI);
-                mx=s*(0.14+0.08*Math.max(0,Math.sin(ph)));
-                mz=0.22+0.26*Math.cos(ph);
-                my=0.04+0.18*Math.sin(ph);
+            const hint=new THREE.Vector3();
+            for(const side of ['r','l']){
+              const sign=side==='l'?1:-1, phase=swimPhase+(sign>0?Math.PI:0);
+              const pull=Math.sin(phase), reach=Math.cos(phase), recover=Math.max(0,-pull);
+              const arm=bn[side+'Arm'], fore=bn[side+'Fore'], handBone=bn[side+'Hand'];
+              if(arm&&fore&&handBone){
+                // Scull near the chest, then extend, pull under the shoulder and recover elbow first.
+                const sh=playerModel.group.worldToLocal(arm.getWorldPosition(new THREE.Vector3()));
+                const target=new THREE.Vector3(
+                  sign*mix(.14+.12*pull,.035+.20*recover-.06*Math.max(0,pull),m),
+                  mix(-.15+.05*reach,-.05-.34*pull-.07*recover,m),
+                  mix(.28+.06*reach,.035+.42*reach,m)
+                );
+                const pole=new THREE.Vector3(sign*(.42-.26*m*recover),-.10+m*(.16+.54*recover),-.09-.13*m*recover);
+                // The elbow plane stays well defined as the forearm sweeps sideways.
+                hint.crossVectors(pole,target).normalize();
+                solveLimbCharIK(arm,fore,target.add(sh),pole.add(sh),hint,hint,.232,.241,w);
+                fore.getWorldPosition(_pV4);
+                handBone.getWorldPosition(_pV5);
+                const wrist=_pV5.sub(_pV4).applyQuaternion(_pQInv.copy(playerModel.group.quaternion).invert());
+                setBoneCharBasis(handBone,wrist,hint,w);
               }
-              const target=new THREE.Vector3(
-                sh.x+ix+(mx-ix)*swimMoveBlend,
-                sh.y+iy+(my-iy)*swimMoveBlend,
-                sh.z+iz+(mz-iz)*swimMoveBlend
-              );
-              const pole=new THREE.Vector3(
-                sh.x+s*0.48,
-                sh.y+(canRun?0.18*Math.max(0,Math.sin(ph)):-0.12),
-                sh.z+0.05
-              );
-              solveLimbCharIK(uB, lB, target, pole, zHintSwim, zHintSwim, 0.232, 0.241);
-              if(hB){
-                playerModel.group.updateMatrixWorld(true);
-                const eP=new THREE.Vector3(), hP=new THREE.Vector3();
-                lB.getWorldPosition(eP); hB.getWorldPosition(hP);
-                playerModel.group.worldToLocal(eP); playerModel.group.worldToLocal(hP);
-                setBoneCharBasis(hB, hP.sub(eP), zHintSwim, 1);
-              }
-            }
-            const legZHint=new THREE.Vector3(0, swimMoveBlend, -(1-swimMoveBlend)).normalize();
-            for(const isL of [true, false]){
-              const s=isL?1:-1;
-              const uL=isL?bn.lUpLeg:bn.rUpLeg, lL=isL?bn.lLeg:bn.rLeg;
-              if(!uL||!lL) continue;
-              const kPh=swimPhase*(canRun?2.0:1.0)+(isL?0:(canRun?Math.PI:0));
-              const mvX=-s*(canRun?0.04:0.16*Math.max(0,-Math.cos(kPh)));
-              const mvY=-0.03+Math.sin(kPh)*(canRun?0.24:0.16);
-              const mvZ=-0.97;
-              const idX=0, idY=-0.94, idZ=Math.sin(kPh)*0.28;
-              const thY=new THREE.Vector3(
-                idX+(mvX-idX)*swimMoveBlend,
-                idY+(mvY-idY)*swimMoveBlend,
-                idZ+(mvZ-idZ)*swimMoveBlend
-              ).normalize();
-              setBoneCharBasis(uL, thY, legZHint, 1);
-              const kneeFlex=canRun?(0.14+Math.max(0,Math.sin(kPh))*0.32):(0.18+Math.max(0,-Math.cos(kPh))*0.62);
-              const shY=thY.clone().multiplyScalar(Math.cos(kneeFlex)).addScaledVector(legZHint, Math.sin(kneeFlex)).normalize();
-              setBoneCharBasis(lL, shY, legZHint, 1);
+              // Three alternating flutter kicks per arm cycle, with the knee trailing the hip.
+              const kick=phase*3;
+              const thigh=mix(-1.12+.28*pull,swimTilt-.10+.20*Math.sin(kick),m);
+              const knee=mix(1.72+.20*reach+.55*shallowSwim,.22+.18*Math.sin(kick-.95),m);
+              const legDir=a=>new THREE.Vector3(sign*.12*(1-m),-Math.cos(a),-Math.sin(a));
+              const legBack=a=>new THREE.Vector3(0,Math.sin(a),-Math.cos(a));
+              setBoneCharBasis(bn[side+'UpLeg'],legDir(thigh),legBack(thigh),w);
+              setBoneCharBasis(bn[side+'Leg'],legDir(thigh+knee),legBack(thigh+knee),w);
+              const toe=thigh+knee-mix(.85,.30,m);
+              setBoneCharBasis(bn[side+'Foot'],legDir(toe),legBack(toe),w);
             }
           }
           if(useTrueFP&&!climbState&&!S.swimming){
@@ -25399,6 +25419,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           const pb=playerModel.body, hd=playerModel.head;
           if(playerModel.fbBoneArmor) playerModel.fbBoneArmor.visible=S.armor>0;
           const [RL,LL]=playerModel.legs, [RA,LA]=playerModel.arms;
+          pb.position.z=RA.root.rotation.z=LA.root.rotation.z=0;
           if(climbState&&!ladderWalk){
             const cp=Math.sin(climbPhase);
             pb.rotation.set(.08, cp*.08, 0);
@@ -25408,16 +25429,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             LL.root.rotation.x=-.45+cp*.42; LL.mid.rotation.x=.75+Math.max(0,cp)*.55;
             RA.root.rotation.x=-2.1+cp*.58; RA.mid.rotation.x=-.65-Math.max(0,cp)*.45;
             LA.root.rotation.x=-2.1-cp*.58; LA.mid.rotation.x=-.65-Math.max(0,-cp)*.45;
-          } else if(S.swimming){
-            const st=elapsed*(moving?(canRun?6.4:4.6):2.0);
-            const sw=moving?1:.28;
-            pb.rotation.set(1.24, Math.sin(st)*.14*sw, Math.cos(st)*.08*sw);
-            pb.position.y=.52+Math.sin(st*2)*.035;
-            hd.rotation.x=-.88;
-            RL.root.rotation.x=.12+Math.sin(st*2)*.36*sw; RL.mid.rotation.x=.22+Math.max(0,-Math.sin(st*2))*.38*sw;
-            LL.root.rotation.x=.12-Math.sin(st*2)*.36*sw; LL.mid.rotation.x=.22+Math.max(0,Math.sin(st*2))*.38*sw;
-            RA.root.rotation.x=-2.45+Math.sin(st)*1.05*sw; RA.mid.rotation.x=-.45-Math.max(0,Math.cos(st))*.65*sw;
-            LA.root.rotation.x=-2.45-Math.sin(st)*1.05*sw; LA.mid.rotation.x=-.45-Math.max(0,-Math.cos(st))*.65*sw;
           } else if(S.crouch){
             const cs=Math.sin(bobT)*walkBlend;
             pb.rotation.set(.36, bowDraw?-.32:cs*.07, 0);
@@ -25450,6 +25461,21 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               LA.root.rotation.set(sR*amp*.78,0,0); LA.mid.rotation.x=-.18-Math.max(0,sR)*(canRun?.62:.32);
               RA.root.rotation.set(swing>.01?(-1.55*swing):(sL*amp*.78),0,0);
               RA.mid.rotation.x=swing>.01?-.25:(-.18-Math.max(0,sL)*(canRun?.62:.32));
+            }
+          }
+          if(swimWeight>0&&!climbState){
+            const mix=THREE.MathUtils.lerp, w=swimWeight, m=swimMoveBlend;
+            pb.rotation.set(mix(pb.rotation.x,swimTilt,w),mix(pb.rotation.y,crawlRoll,w),pb.rotation.z*(1-w));
+            pb.position.y=mix(pb.position.y,swimLine-S.py-.08-1.46*Math.cos(swimTilt),w);
+            pb.position.z=-.85*Math.sin(swimTilt)*w;
+            hd.rotation.x=mix(hd.rotation.x,-swimTilt*.7,w);
+            for(const side of [0,1]){
+              const ph=swimPhase+side*Math.PI;
+              const arm=playerModel.arms[side], leg=playerModel.legs[side];
+              leg.root.rotation.x=mix(leg.root.rotation.x,-1.2*(1-m)+.20*Math.sin(ph*3)*m,w);
+              leg.mid.rotation.x=mix(leg.mid.rotation.x,(1.65+.55*shallowSwim)*(1-m)+(.22+.18*Math.sin(ph*3-.95))*m,w);
+              arm.root.rotation.set(mix(arm.root.rotation.x,-1.1-m*(.55+1.36*Math.cos(ph)),w),0,(side?1:-1)*(.45-.22*m)*w);
+              arm.mid.rotation.x=mix(arm.mid.rotation.x,-.70+.42*m*Math.cos(ph),w);
             }
           }
           playerModel.weaps.axe.visible=!climbState&&!S.swimming&&eq3==="axe";
@@ -25539,31 +25565,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     const bobY=Math.sin(bobT)*.014, bobX=Math.cos(bobT*.5)*.008;
     if(S.swimming){
-      const st = swimPhase;
-      if(moving && !canRun){
-        /* 1PS Breaststroke: both arms reach cleanly forward & sweep wide outward */
-        const reach = Math.cos(st - 0.35);
-        const sweep = Math.pow(0.5 - 0.5 * Math.cos(st), 0.85);
-        const dip = Math.max(0, Math.sin(st));
-        hand.position.set(0.18 + sweep * 0.34, -0.27 - dip * 0.10, -0.60 - reach * 0.18);
-        hand.rotation.set(-0.22 - dip * 0.25, -0.18 - sweep * 0.55, 0.12 + sweep * 0.22);
-        leftSwimArm.position.set(-0.18 - sweep * 0.34, -0.27 - dip * 0.10, -0.60 - reach * 0.18);
-        leftSwimArm.rotation.set(-0.22 - dip * 0.25, 0.18 + sweep * 0.55, -0.12 - sweep * 0.22);
-      } else if(moving && canRun){
-        /* 1PS Sprint Freestyle: energetic alternating reach-and-pull */
-        const rS = Math.sin(st), lS = Math.sin(st + Math.PI);
-        const rC = Math.cos(st), lC = Math.cos(st + Math.PI);
-        hand.position.set(0.32 + Math.max(0,-rS)*0.10, -0.32 + rS*0.09, -0.58 - rC*0.19);
-        hand.rotation.set(-0.26 + rS*0.32, -0.15 - Math.max(0,-rC)*0.22, 0.10);
-        leftSwimArm.position.set(-0.32 - Math.max(0,-lS)*0.10, -0.32 + lS*0.09, -0.58 - lC*0.19);
-        leftSwimArm.rotation.set(-0.26 + lS*0.32, 0.15 + Math.max(0,-lC)*0.22, -0.10);
-      } else {
-        /* 1PS Treading water: gentle wide sculling keeping center viewport clear */
-        const sc = Math.sin(st);
-        hand.position.set(0.34 + sc*0.08, -0.36 + Math.cos(st)*0.03, -0.56 - sc*0.04);
-        hand.rotation.set(-0.28, -0.20 - sc*0.18, 0.10);
-        leftSwimArm.position.set(-0.34 + sc*0.08, -0.36 - Math.cos(st)*0.03, -0.56 + sc*0.04);
-        leftSwimArm.rotation.set(-0.28, 0.20 - sc*0.18, -0.10);
+      for(const arm of [hand,leftSwimArm]){
+        const side=arm===hand?1:-1, ph=swimPhase+(side<0?Math.PI:0);
+        const pull=Math.sin(ph), reach=Math.cos(ph), m=swimMoveBlend;
+        const sweep=Math.max(0,-pull);
+        arm.position.set(side*(.32+.09*pull*(1-m)+.18*sweep*m),
+          -.34+.035*reach*(1-m)+(.04-.15*pull)*m-.28*(1-swimWeight),
+          -.55-.04*pull*(1-m)-.26*reach*m);
+        arm.rotation.set(-.26-.32*pull*m,side*(-.20-.16*pull*(1-m)-.34*sweep*m),side*.10);
       }
     } else if(eq==="bow"){
       const pull=drawHeld?drawPower*.20:(aiming?.06:0);
@@ -25757,6 +25766,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function resetWorld(){
     for(const b of remains)scene.remove(b.group);
     remains.length=0;busyResources.clear();hornCD=0;warHorn.visible=true;
+    swimBlend=swimMoveBlend=swimPhase=swimPitch=0;
     S=newState(); S.diff=settings.diff; S.mode=settings.mode; rainTarget=0; fogTarget=0; weatherTimer=280+Math.random()*180; elapsed=0; flash=0; grounded=true; wolfWarn=0; warnT=0;
     saveTimer=0; hudTimer=0; attackCd=0; swing=0; intCd=0; interactHeld=false; interactPressed=false; bobT=0; msgTimer=0; lightning=0; lightT=8; thunderIn=-1; howlT=25; shake=0; stepT=0; toastT=0; tipT=0; hitT=0; rotorT=0; fov=activeBaseFov(); noise=0; noiseX=0; noiseZ=0; joy.x=0; joy.y=0; joy.mag=0; mouseDown=false; lookId=null; if(document.pointerLockElement&&document.exitPointerLock) document.exitPointerLock();
     achQueue.length=0; for(const k in tipsShown) delete tipsShown[k];
