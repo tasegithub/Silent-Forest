@@ -6763,6 +6763,19 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       warCry(v=1,ref){ play("warCry",.76*v,.90,1.10,0,ref); },
       roar(ref){ play("roar",.88,.88,1.02,0,ref); },
       whisper(){ play("whisper",.44,.90,1.06); },
+      whistle(){
+        if(!ctx||!fx||settings.muted)return;
+        for(const offset of [0,.19]){
+          const t=ctx.currentTime+offset,o=ctx.createOscillator(),g=ctx.createGain();
+          o.frequency.setValueAtTime(1350,t);
+          o.frequency.linearRampToValueAtTime(1900,t+.07);
+          o.frequency.linearRampToValueAtTime(offset?1200:1700,t+.16);
+          g.gain.setValueAtTime(0,t);
+          g.gain.linearRampToValueAtTime(.13,t+.025);
+          g.gain.linearRampToValueAtTime(0,t+.17);
+          o.connect(g);g.connect(fx);o.start(t);o.stop(t+.18);
+        }
+      },
       bark(ref){ play("bark",.72,.92,1.10,0,ref); },
       park(on){if(ctx){set('dawn',on?.21:0);set('wind',on?.074:0);}},
       engine(gain=1){
@@ -10287,16 +10300,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   // shallow banks in the search, but stay clear of deep water and live fires.
   function walkable(x,z,r,avoidFire=false){
     if(x*x+z*z>(RADIUS-5)**2)return false;
-    const y=surfaceY(x,z);
+    const y=airfield&&dist(x,z,airfield.x,airfield.z)<11.4?heightAt(x,z):surfaceY(x,z);
     if(y<-.4||y<.35&&heightAt(x,z)<-.48)return false;
     if(avoidFire)for(const f of fires){
       if(f.life>0&&(x-f.x)**2+(z-f.z)**2<2.35**2)return false;
     }
     return clearOfSolids(x,z,r);
   }
-  function clearOfSolids(x,z,r){
+  function clearOfSolids(x,z,r,placement=false){
     for(const b of nearBoxes(x,z)){
-      if(b.mode==="player"||b.mode==="disabled")continue;
+      if(b.mode==="disabled"||b.mode==="player"&&(!placement||b.landing&&!S.heliDown))continue;
       const dx=x-b.x,dz=z-b.z;
       const u=Math.max(0,Math.abs(dx*b.cos-dz*b.sin-b.cx)-b.hx);
       const v=Math.max(0,Math.abs(dx*b.sin+dz*b.cos-b.cz)-b.hz);
@@ -16035,7 +16048,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const wp=S.compass&&waypoint?`<div class="label">Pin ${Math.round(dist(S.px,S.pz,waypoint.x,waypoint.z))} m</div>`:"";
     const bg=bag?`<div class="label" style="color:#c9a0ff">Lost Backpack ${Math.round(dist(S.px,S.pz,bag.x,bag.z))} m</div>`:"";
     const p=pet();
-    const wolfCmdLbl=p?(p.cmd==="stay"?"Guarding":p.cmd==="hunt"?"Hunting":"Following"):"";
+    const wolfCmdLbl=p?(p.recalling?"Returning":p.cmd==="passive"?"Do not engage":p.cmd==="stay"?"Guarding":p.cmd==="hunt"?"Hunting":"Following"):"";
     const pt=p?(p.hungry
       ? `<div class="label" style="color:#ff8a5a;font-weight:700">Fang ${Math.round(p.hp/p.max*100)}% · HUNGRY (${Math.max(1,Math.ceil(240-(p.hungryT||0)))}s) — feed meat!</div>`
       : `<div class="label" style="color:#5ad0ff">Fang ${Math.round(p.hp/p.max*100)}% · ${wolfCmdLbl}</div>`):"";
@@ -17554,20 +17567,26 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           <button type="button" id="wCmdFollow" class="${cmd==="follow"?"primary":""}">🐾 Follow Me</button>
           <button type="button" id="wCmdStay" class="${cmd==="stay"?"primary":""}">🛑 Stay Here</button>
           <button type="button" id="wCmdHunt" class="${cmd==="hunt"?"primary":""}">⚔️ Hunt</button>
+          <button type="button" id="wCmdPassive" class="${cmd==="passive"?"primary":""}">Do Not Engage</button>
+          <button type="button" id="wCmdRecall" style="grid-column:span 2">Whistle for Fang (H / LT + R3)</button>
           <button type="button" id="wCmdSniff" style="grid-column:span 3">🔍 Sniff Surroundings (25s Sonar — crates, notes, wildlife, enemies)</button>
         </div>
         <div class="set-actions">
           <button type="button" class="primary" id="wFeedRaw" ${foodCnt<=0?"disabled":""}>🥩 Feed (1 ${nextFoodLbl} · total ${foodCnt})</button>
           <button type="button" id="wCloseBtn">Close</button>
         </div>`;
+      $("wCmdRecall").addEventListener("click",()=>{togglePanel(null);recallFang();});
+      $("wCmdPassive").addEventListener("click",()=>{
+        commandFang(w,"passive");say("Fang will follow without attacking.",2200);renderPanel();
+      });
       $("wCmdFollow").addEventListener("click",()=>{
-        w.cmd="follow"; Aud.bark(); say("Fang: Follow me.",2200); renderPanel();
+        commandFang(w,"follow"); Aud.bark(); say("Fang: Follow me.",2200); renderPanel();
       });
       $("wCmdStay").addEventListener("click",()=>{
-        w.cmd="stay"; w.stayX=w.group.position.x; w.stayZ=w.group.position.z; Aud.bark(); say("Fang: Stay and guard the area.",2400); renderPanel();
+        commandFang(w,"stay"); w.stayX=w.group.position.x; w.stayZ=w.group.position.z; Aud.bark(); say("Fang: Stay and guard the area.",2400); renderPanel();
       });
       $("wCmdHunt").addEventListener("click",()=>{
-        w.cmd="hunt"; Aud.bark(); say("Fang: Hunt and attack nearby enemies!",2400); renderPanel();
+        commandFang(w,"hunt"); Aud.bark(); say("Fang: Hunt and attack nearby enemies!",2400); renderPanel();
       });
       $("wCmdSniff").addEventListener("click",()=>{
         coltSniffT=25; Aud.bark(); say("Fang is sniffing the area! Crates, notes, and threats revealed on map for 25s.",3600); togglePanel(null);
@@ -18593,7 +18612,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     say(`Drank clean rainwater (+${Math.round(drunk)}% hydration).`,2600);
   }
   function setTame(a){
-    a.tame=true; a.rage=0; a.max=Math.round(90*(1+((S.coltLv||1)-1)*.22));
+    a.recalling=false; a.tame=true; a.rage=0; a.max=Math.round(90*(1+((S.coltLv||1)-1)*.22));
     if(!a.cmd) a.cmd="follow";
     if(!Number.isFinite(a.stayX)) a.stayX=a.group.position.x;
     if(!Number.isFinite(a.stayZ)) a.stayZ=a.group.position.z;
@@ -20624,14 +20643,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const [w,l]=pawSpan[ent.kind],side=w*ent.base,fwd=l*ent.base;
     const c=Math.cos(g.rotation.y),s=Math.sin(g.rotation.y);
     const fx=s*fwd,fz=c*fwd,rx=c*side,rz=-s*side;
-    const support=ent.isCabinGuard?guardSurface:surfaceY;
+    const support=ent.tame?fangSurface:ent.isCabinGuard?guardSurface:surfaceY;
     const fr=support(x+fx+rx,z+fz+rz),fl=support(x+fx-rx,z+fz-rz);
     const br=support(x-fx+rx,z-fz+rz),bl=support(x-fx-rx,z-fz-rz);
     // In YXZ, positive X tips +Z down. Roll about the pitched forward axis.
     const pitch=clamp(-Math.atan2(fr+fl-br-bl,4*fwd),-.82,.82);
     ent._slopePitch=pitch;
     ent._slopeRoll=clamp(Math.atan2((fr+br-fl-bl)*Math.cos(pitch),4*side),-.72,.72);
-    return (fr+fl+br+bl)*.25;
+    const y=(fr+fl+br+bl)*.25;
+    return ent.tame&&airfield&&dist(x,z,airfield.x,airfield.z)<11.4?Math.max(y,fangSurface(x,z)):y;
   }
   function applyLayeredEntityPose(ent, dt, isSavage=false, poseTime=elapsed){
     ent.flinchT=Math.max(0,(ent.flinchT||0)-dt);
@@ -20722,22 +20742,68 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     markCombat(e);
     hitFang(w,x,z,(heavy?17:e.role==="brute"?13:9)*DIFFS[S.diff].dmg);
   }
+  function commandFang(a,cmd){
+    a.cmd=cmd;a.route=null;a.recalling=false;a.progressT=0;
+  }
+  function recallFang(){
+    const a=pet();
+    if(!a||a.hp<=0||S.deathPending||ended||storyOpen||shot)return;
+    commandFang(a,a.cmd==="passive"?"passive":"follow");
+    a.recalling=true;a.atkAnimT=0;
+    const p=a.group.position;
+    a.relocateAt=dist(p.x,p.z,S.px,S.pz)>100?0:Infinity;
+    Aud.whistle();say("Calling Fang back.",1800);
+  }
+  function tryRecallPlacement(a){
+    const p=a.group.position;
+    if(a.relocateAt>0&&dist(p.x,p.z,S.px,S.pz)<=100){a.relocateAt=Infinity;return;}
+    // Keep travelling normally while either end of a move could be seen.
+    a.relocateAt=elapsed+.4;
+    if(S.inBunker||S.swimming||a.hp<=0)return;
+    camera.updateMatrixWorld();
+    const view=new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    const bounds=new THREE.Sphere(new THREE.Vector3(),2.2);
+    function visible(x,y,z){
+      bounds.center.set(x,y+.65,z);
+      return view.intersectsSphere(bounds);
+    }
+    if(visible(p.x,p.y,p.z))return;
+    const dir=camera.getWorldDirection(new THREE.Vector3()),behind=Math.atan2(-dir.x,-dir.z);
+    const r=Math.max(bodyRadius(a),.46*a.base)+.2;
+    for(const range of [12,16,9,20])for(let i=0;i<24;i++){
+      const angle=behind+i*2.4,x=S.px+range*Math.sin(angle),z=S.pz+range*Math.cos(angle);
+      const y=fangSurface(x,z);
+      if(y<.4||visible(x,y,z)||!walkable(x,z,r,true)||cabinFloorAt(x,z)>-900)continue;
+      if(!clearOfSolids(x,z,r,true)||S.heliDown&&dist(x,z,HELI.x,HELI.z)<7)continue;
+      if([[r,0],[-r,0],[0,r],[0,-r]].some(([dx,dz])=>Math.abs(fangSurface(x+dx,z+dz)-y)>.55))continue;
+      const [u,v]=separateActors(x,z,r);
+      if(u!==x||v!==z||traps.some(t=>dist(x,z,t.x,t.z)<2)||defSpikes.some(t=>dist(x,z,t.x,t.z)<2))continue;
+      // The player's own position may be too close to a wall for Fang's radius.
+      const stop=2/range;
+      if(!clearPath(x,z,S.px+(x-S.px)*stop,S.pz+(z-S.pz)*stop,.46*a.base+.025,true)||
+         !clearPath(x,z,S.px,S.pz,.1,true))continue;
+      p.set(x,y,z);a.group.rotation.y=Math.atan2(S.px-x,S.pz-z);
+      a.route=null;a.progressT=0;a.relocateAt=Infinity;
+      return;
+    }
+  }
   function dogIntent(a,x,z,dt){
     const cmd=a.cmd||"follow",stay=cmd==="stay",hunt=cmd==="hunt";
     const ax=stay?a.stayX:S.px,az=stay?a.stayZ:S.pz;
-    if(a.backOff>0){
+    if(a.backOff>0&&!a.recalling){
       a.aiState="Retreat";a.moveX=a.withdrawX;a.moveZ=a.withdrawZ;
       a.pace=a.backOff>1.35?6.6:a.backOff>.85?2.4:0;return;
     }
     let tx=ax,tz=az,target=null,range=hunt?36:stay?10:16;
-    for(const o of animals){
+    const engage=!a.recalling&&cmd!=="passive";
+    if(engage)for(const o of animals){
       if(!o.alive||o.tame||!hunt&&(['deer','goat','rabbit'].includes(o.kind)||o.kind==="boar"&&o.rage<=0))continue;
       const p=o.group.position,guard=o===cabinBearRef||o.isCabinGuard;
       const limit=guard&&!stay?Math.max(range,30):range;
       const d=dist(p.x,p.z,x,z);
       if(d<limit&&dist(ax,az,p.x,p.z)<limit){target=o;range=d;tx=p.x;tz=p.z;}
     }
-    for(const s of savages){
+    if(engage)for(const s of savages){
       if(!s.alive||s.perchY!=null||s.climbMode||s.onTower)continue;
       const d=dist(s.x,s.z,x,z);
       if(d<range&&dist(ax,az,s.x,s.z)<(hunt?36:stay?10:19)){target=s;range=d;tx=s.x;tz=s.z;}
@@ -20747,6 +20813,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const close=d<(target?1.7*(target.base||1):stay?1.4:hunt?5:2.45);
     const indoor=cabinFloorAt(tx,tz)>-900&&cabinFloorAt(x,z)<-900;
     const arrived=close&&!indoor&&clearPath(x,z,tx,tz,.1);
+    if(arrived)a.recalling=false;
     if(target&&arrived&&a.cooldown<=0){
       if(target.kind)damageAnimal(target,hunt?2.6:2,"pet");else damageSavage(target,hunt?3:2.5,"pet");
       a.cooldown=1.05;a.atkAnimT=.43;if(Math.random()<.4)Aud.bark(a);
@@ -23982,7 +24049,18 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
 
   // Survey after world generation so the original resource indices and random stream stay intact.
-  var airfield;
+  var airfield,apronMesh;
+  const apronRay=new THREE.Raycaster(new THREE.Vector3(),new THREE.Vector3(0,-1,0));
+  function fangSurface(x,z){
+    const terrain=surfaceY(x,z);
+    if(!airfield)return terrain;
+    const d=dist(x,z,airfield.x,airfield.z);
+    if(d>11.4)return terrain;
+    if(d<=8.64)return airfield.y+(d<=5.83?.003:-.01);
+    // Sample the rendered ramp triangles where the apron meets uneven ground.
+    apronRay.ray.origin.set(x,airfield.y+20,z);
+    return Math.max(terrain,apronRay.intersectObject(apronMesh,false)[0]?.point.y??terrain);
+  }
   function prepareLZ(){
     const trees=resources.filter(o=>Math.hypot(o.x-TOWER.x,o.z-TOWER.z)<65);
     let best=Infinity;
@@ -24003,7 +24081,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const dx=p.getX(i),dz=p.getZ(i),d=Math.hypot(dx,dz);
       p.setY(i,(heightAt(x+dx,z+dz)-y-.14)*smooth(8.64,11.4,d));
     }
-    apron.computeVertexNormals();mesh(apron,M.stone,pad,false);const lip=mesh(new THREE.RingGeometry(5.76,8.65,64),M.iron,pad,false);lip.rotation.x=-Math.PI/2;lip.position.y=-.01;
+    apron.computeVertexNormals();apronMesh=mesh(apron,M.stone,pad,false);const lip=mesh(new THREE.RingGeometry(5.76,8.65,64),M.iron,pad,false);lip.rotation.x=-Math.PI/2;lip.position.y=-.01;
     mesh(new THREE.CylinderGeometry(5.83,5.83,.22,64),M.iron,pad,false).position.y=-.114;
     for(let j=-22;j<=22;j++){
       const w=2*Math.sqrt(34-(j*.25)**2);
@@ -24637,7 +24715,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       hint.textContent=gpActive?`RT — Drink (${wSt}) · B — Drop · X — Backpack`:`Click — Drink (${wSt}) · E — Store in backpack`; hint.style.display="block";
     }
     else if(heldWeapon()){
-      hint.textContent=(gpActive?"RT":"Click")+" — Attack ("+NAMES[S.heldItem]+")";hint.style.display="block";
+      if(S.heldItem==="metalSword"&&!aiming)hint.style.display="none";
+      else {hint.textContent=(gpActive?"RT":"Click")+" — Attack ("+NAMES[S.heldItem]+")";hint.style.display="block";}
     }
     else if(S.equip==="item"&&S.heldItem){
       const nm=NAMES[S.heldItem]||S.heldItem;
@@ -24757,6 +24836,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const targetFov=activeBaseFov()+(canRun?7:0)-(S.crouch?3:0)-(isAimFov?11:0)+(S.mind<15?Math.sin(elapsed*2)*3:0);
     fov+=(targetFov-fov)*Math.min(1,dt*6);
     if(Math.abs(camera.fov-fov)>.02){ camera.fov=fov; camera.updateProjectionMatrix(); }
+    const returningDog=pet();
+    if(returningDog?.recalling&&elapsed>=returningDog.relocateAt)tryRecallPlacement(returningDog);
     const hasGlbPlayer=!!(playerModel.glb&&playerModel.mixer);
     const useFpSwim=!thirdPerson&&S.swimming&&!climbState;
     const useFpBow=!thirdPerson&&S.equip==="bow"&&!S.swimming&&!climbState&&!sleepAnim;
@@ -26147,6 +26228,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     else if(paused) return;
     else if(e.code==="KeyE"){ interactHeld=true; interactPressed=true; }
     else if(e.code==="Space") jump();
+    else if(e.code==="KeyH") recallFang();
     else if(e.code==="KeyF") attack();
     else if(e.code==="KeyQ") quickEat();
     else if(e.code==="KeyG"){
@@ -26665,7 +26747,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(bLB){ togglePanel("bag"); return; }
     if(bRB){ togglePanel("build"); return; }
     pollWeaponShortcuts(gp);
-    if(bR3Just) toggleCrouch();
+    if(bR3Just){if(bL2&&pet())recallFang();else toggleCrouch();}
     /* View / Squares (buttons[8]) = Island Map; Menu (buttons[9]) = Pause & Settings */
     if(bView){ toggleFullMap(); }
     else if(bMenu){ togglePanel("settings"); }
