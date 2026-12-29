@@ -6573,9 +6573,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     const LOOPS=["dawn","dusk","shower","crackle","wind","rain","fire","rotor","water"];
     function b64ToAb(uri){
       const b64=uri.indexOf(",")>=0?uri.slice(uri.indexOf(",")+1):uri;
-      const bin=atob(b64), len=bin.length, arr=new Uint8Array(len);
-      for(let i=0;i<len;i++) arr[i]=bin.charCodeAt(i);
-      return arr.buffer;
+      return rawBytes(b64).buffer;
     }
     function startLoop(key, buf){
       if(!ctx||L[key]) return;
@@ -16242,14 +16240,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   let fullMapOpen=false;
   const FOG_N=72;
   /* ---- Hartă Topografică HD (512×512) + Ceață fină organică (256×256) fără pixeli ---- */
-  const _hdMapCv=document.createElement("canvas"); _hdMapCv.width=512; _hdMapCv.height=512;
-  const _hdMapCtx=_hdMapCv.getContext("2d");
-  let _hdMapKey="";
+  let hdMaps;
   function ensureHDMapTex(){
-    const key=(S.winter?1:0)+"|"+(S.blood?1:0);
-    if(_hdMapKey===key) return _hdMapCv;
-    _hdMapKey=key;
-    const SZ=512, img=_hdMapCtx.createImageData(SZ,SZ), d=img.data;
+    hdMaps??=buildHDMaps();
+    return hdMaps[S.winter?2:S.blood?1:0];
+  }
+  function buildHDMaps(){
+    // All three palettes use the same terrain samples. Bake them together
+    // on the first map draw during preload, before the weather can change.
+    const SZ=512, images=Array.from({length:3},()=>new ImageData(SZ,SZ));
     const stepW=(RADIUS*2)/SZ;
     for(let py=0;py<SZ;py++){
       const wz=-RADIUS+(py+0.5)*stepW;
@@ -16259,49 +16258,54 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const hR=heightAt(wx+2.2,wz), hL=heightAt(wx-2.2,wz);
         const hD=heightAt(wx,wz+2.2), hU=heightAt(wx,wz-2.2);
         const shade=clamp(0.76+(hL-hR)*0.095+(hU-hD)*0.095, 0.46, 1.32);
-        let r,g,b;
-        if(h<0){
-          const dep=clamp(-h/4.8, 0, 1);
-          if(S.winter){ r=138-dep*32; g=172-dep*30; b=192-dep*24; }
-          else { r=34-dep*18; g=108-dep*38; b=128-dep*34; }
-          if(h>-0.28){ r+=20; g+=24; b+=18; }
-        } else {
-          const fd=h>0.8?forestDensityAt(wx,wz):0;
-          if(S.winter){
-            r=126+Math.min(48,h*1.4); g=140+Math.min(48,h*1.4); b=150+Math.min(50,h*1.5);
-            r-=fd*28; g-=fd*24; b-=fd*20;
-          } else if(S.blood){
-            r=68+Math.min(34,h*1.1)-fd*14; g=32+Math.min(18,h*0.7)-fd*10; b=30+Math.min(16,h*0.6)-fd*8;
+        const fd=h>0.8?forestDensityAt(wx,wz):0;
+        const kRim=smooth(RADIUS-26,RADIUS-1.5,Math.hypot(wx,wz));
+        const idx=(py*SZ+px)*4;
+        for(let mode=0;mode<images.length;mode++){
+          let r,g,b;
+          if(h<0){
+            const dep=clamp(-h/4.8, 0, 1);
+            if(mode===2){ r=138-dep*32; g=172-dep*30; b=192-dep*24; }
+            else { r=34-dep*18; g=108-dep*38; b=128-dep*34; }
+            if(h>-0.28){ r+=20; g+=24; b+=18; }
           } else {
-            if(h<0.95){ r=92; g=78; b=56; }
-            else if(h<11.5){
-              const t=(h-0.95)/10.55;
-              r=46+t*24-fd*18; g=82+t*10-fd*22; b=44+t*10-fd*12;
-            } else if(h<24){
-              const t=(h-11.5)/12.5;
-              r=74+t*44; g=84+t*36; b=76+t*36;
+            if(mode===2){
+              r=126+Math.min(48,h*1.4); g=140+Math.min(48,h*1.4); b=150+Math.min(50,h*1.5);
+              r-=fd*28; g-=fd*24; b-=fd*20;
+            } else if(mode===1){
+              r=68+Math.min(34,h*1.1)-fd*14; g=32+Math.min(18,h*0.7)-fd*10; b=30+Math.min(16,h*0.6)-fd*8;
             } else {
-              const t=Math.min(1,(h-24)/16);
-              r=124+t*86; g=128+t*86; b=132+t*88;
+              if(h<0.95){ r=92; g=78; b=56; }
+              else if(h<11.5){
+                const t=(h-0.95)/10.55;
+                r=46+t*24-fd*18; g=82+t*10-fd*22; b=44+t*10-fd*12;
+              } else if(h<24){
+                const t=(h-11.5)/12.5;
+                r=74+t*44; g=84+t*36; b=76+t*36;
+              } else {
+                const t=Math.min(1,(h-24)/16);
+                r=124+t*86; g=128+t*86; b=132+t*88;
+              }
+            }
+            r*=shade; g*=shade; b*=shade;
+            if(h>1.2){
+              const modH=h%4.5;
+              if(modH<0.24||modH>4.26){ r*=0.86; g*=0.88; b*=0.86; }
             }
           }
-          r*=shade; g*=shade; b*=shade;
-          if(h>1.2){
-            const modH=h%4.5;
-            if(modH<0.24||modH>4.26){ r*=0.86; g*=0.88; b*=0.86; }
+          if(kRim){
+            r=r*(1-kRim)+11*kRim; g=g*(1-kRim)+17*kRim; b=b*(1-kRim)+22*kRim;
           }
+          const d=images[mode].data;
+          d[idx]=clamp(r|0,0,255); d[idx+1]=clamp(g|0,0,255); d[idx+2]=clamp(b|0,0,255); d[idx+3]=255;
         }
-        const wr=Math.hypot(wx,wz);
-        if(wr>RADIUS-26){
-          const kRim=smooth(RADIUS-26,RADIUS-1.5,wr);
-          r=r*(1-kRim)+11*kRim; g=g*(1-kRim)+17*kRim; b=b*(1-kRim)+22*kRim;
-        }
-        const idx=(py*SZ+px)*4;
-        d[idx]=clamp(r|0,0,255); d[idx+1]=clamp(g|0,0,255); d[idx+2]=clamp(b|0,0,255); d[idx+3]=255;
       }
     }
-    _hdMapCtx.putImageData(img,0,0);
-    return _hdMapCv;
+    return images.map(img=>{
+      const cv=document.createElement("canvas");cv.width=cv.height=SZ;
+      cv.getContext("2d").putImageData(img,0,0);
+      return cv;
+    });
   }
   const _fogMaskCv=document.createElement("canvas"); _fogMaskCv.width=256; _fogMaskCv.height=256;
   const _fogMaskCtx=_fogMaskCv.getContext("2d");
@@ -23287,9 +23291,29 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     S.sequence=name;
     cover(()=>{shot=null;return prepareShot(name);});
   }
+  // Upload the aircraft and the reverse angle of the park while covered.
+  // Those surfaces aren't in view on the first frame of their sequences.
+  function warmShotTextures(root){
+    const textures=new Set();
+    root.traverse(o=>{
+      if(!o.isMesh)return;
+      for(const m of Array.isArray(o.material)?o.material:[o.material]){
+        for(const t of [m.map,m.normalMap,m.roughnessMap,m.metalnessMap]){
+          if(t?.image?.width && t.version>0)textures.add(t);
+        }
+      }
+    });
+    for(const texture of textures)renderer.initTexture(texture);
+  }
+  function releaseShotLight(){
+    if(!shot?.light)return;
+    scene.remove(shot.light);
+    for(const light of shot.idleLights)light.visible=true;
+    cabinLamp.visible=false;
+  }
   async function prepareShot(name){
     const continuing=!!shot,preloadedPark=shot?.park;
-    if(shot?.light)scene.remove(shot.light);
+    releaseShotLight();
     shot?.effects?.release();
     if(shot?.dogPose){
       const {g,p,q,v,glb,visible}=shot.dogPose;
@@ -23309,11 +23333,18 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       camera.layers.enable(0);
     }
     if(name==='call'||name==='lift'){
+      // Three keys shaders by light count. While gameplay is frozen, trade
+      // only unlit point lights for the film lights, keeping all active ones.
+      cabinLamp.visible=name==='lift';
+      shot.idleLights=[torchLight,flashSpill,fireLight]
+        .filter(l=>l.visible&&l.intensity===0).slice(0,cabinLamp.visible?2:1);
+      for(const light of shot.idleLights)light.visible=false;
       shot.light=new THREE.PointLight(0xb8dbff,1,5,2);scene.add(shot.light);
     }
     $('filmVeil').style.opacity=1;$('filmLine').textContent='';
     $('filmText').innerHTML=name==='year'?'1 Year Later':name==='end'?'<small>Silent Forest</small>THE END':'';
     if(name==='call'){
+      warmShotTextures(heli);
       shot.handset=radioHandset();
       shot.lamp=towerLantern.intensity;
       towerLantern.intensity=5.6;
@@ -23345,13 +23376,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       // Build behind the opaque title. A skip and a saved park both await the same assets.
       shot.park=makePark(shot.dog);
     }
-    if(name==='park')meadow=await (preloadedPark||makePark(shot.dog));
+    if(name==='park'){
+      meadow=await (preloadedPark||makePark(shot.dog));
+      warmShotTextures(meadow.world);
+    }
     if(name==='credits')Aud.park(false);
     if(name==='end'){meadow?.release();meadow=null;}
   }
   function exitFilm(){
     if(shot.name==='call'){
-      scene.remove(shot.light);
+      releaseShotLight();
       for(const [bone,rotation] of shot.pose)bone.quaternion.copy(rotation);
       if(shot.visor){
         const {o,material}=shot.visor;o.material.dispose();o.material=material;
@@ -23595,6 +23629,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   // stairs have separate transforms. All fixed fittings are batched together.
   const hatch=new THREE.Group(),steps=new THREE.Group(),door=new THREE.Group();
   const cabinLamp=new THREE.PointLight(0xffb76a,0,5,2);
+  cabinLamp.visible=false; // Only lit during boarding.
   heli.add(hatch);hatch.add(steps,door,cabinLamp);
   {
     const rubber=new THREE.MeshStandardMaterial({color:0x182224,roughness:.63});
@@ -24032,7 +24067,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   async function makePark(dog){
     // Split CPU work while the curtain is opaque. The next shot's clock
     // starts only after its actors and the first rendered frame are ready.
-    const yieldTask=()=>window.scheduler?.yield?.()??new Promise(requestAnimationFrame);
+    // Give the title animation a frame between batches. A skip or direct
+    // load can finish behind the curtain without waiting for each refresh.
+    let deadline=performance.now()+6;
+    async function yieldTask(){
+      if(shot?.name==='year')await new Promise(requestAnimationFrame);
+      else await yieldToMain();
+      deadline=performance.now()+6;
+    }
     const world=new THREE.Scene(),rand=seededRandom(4512),V=THREE.Vector3;
     const owned=new Set(),shared=new Set();
     function keep(m){owned.add(m);return m;}
@@ -24074,15 +24116,18 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     patch.rotateX(-Math.PI/2);patch.translate(0,0,-19);
     const pos=patch.attributes.position,colors=[];
     for(let i=0;i<pos.count;i++){
+      if((i&2047)===0&&performance.now()>=deadline)await yieldTask();
       const x=pos.getX(i),z=pos.getZ(i);
       pos.setY(i,ground(x,z)-.008);
       patch.attributes.uv.setXY(i,x*.29,z*.29);
       col.setHex(verge(x,z)<.77+rand()*.22?0xf4c093:0xb2be75);
       col.multiplyScalar(.42+.85*shade(x,z)+rand()*.24);colors.push(col.r,col.g,col.b);
     }
+    await yieldTask();
     const turf=cloth(0xffffff,'grass');turf.vertexColors=true;
     patch.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));patch.computeVertexNormals();
     mesh(patch,turf,world).castShadow=false;
+    await yieldTask();
     // Share the game's bark, branch atlases and distant crowns. Instance the
     // understory and canopy separately to keep the draw count low.
     const dummy=new THREE.Object3D(),batches=new Map();
@@ -24140,6 +24185,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     const tufts=coarse?12500:22600;
     for(let i=0;i<tufts;i++){
+      if((i&511)===0&&performance.now()>=deadline)await yieldTask();
       const x=rand()*34-17,z=rand()*24-14;
       if(verge(x,z)<.94+rand()*.24)continue;
       const L=shade(x,z),h=(.055+rand()**2*.174)*(.71+L*.56),lean=.12+Math.sin(x*.73+z*.52)*.3;
@@ -24159,6 +24205,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         vertex(cx+u*.024-v*.011,cy+.011,z+v*.024+u*.011,1.5);idx.push(n,n+1,n+2);
       }
     }
+    await yieldTask();
     const blades=new THREE.BufferGeometry();
     blades.setAttribute('position',new THREE.Float32BufferAttribute(bladePos,3));
     blades.setAttribute('color',new THREE.Float32BufferAttribute(tint,3));blades.setIndex(idx);
@@ -24211,13 +24258,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       plank(iron,x,3.16,z+.56,.34,.12,.63);
       plank(amber,x,3.08,z+.56,.29,.06,.55);
     }
+    await yieldTask();
     mergeStaticGroupByMaterial(area);
     const pollenGeo=new THREE.BufferGeometry(),specks=[];
     for(let j=0;j<(coarse?220:450);j++)specks.push(rand()*26-13,rand()*4,rand()*17-13);
     pollenGeo.setAttribute('position',new THREE.Float32BufferAttribute(specks,3));
     const pollen=new THREE.Points(pollenGeo,keep(new THREE.PointsMaterial({map:SPR,color:0xffe5a0,size:.045,
       transparent:true,depthWrite:false,opacity:.72,blending:THREE.AdditiveBlending})));world.add(pollen);
+    await yieldTask();
     const hiker=parkHiker(world,cloth,await portrait);
+    await yieldTask();
     const shadow=keep(new THREE.MeshBasicMaterial({map:SPR,color:0x120d09,transparent:true,depthWrite:false,opacity:.87}));
     function contact(parent,w,h){
       const s=mesh(new THREE.PlaneGeometry(w,h),shadow,parent,false);
