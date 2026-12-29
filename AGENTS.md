@@ -4,7 +4,8 @@
 - Start new tasks from the latest origin/master.
 - Implement exactly what the user requests. Do not expand the scope, redesign unrelated systems, or fix unrelated issues unless essential to the requested result.
 - Preserve existing gameplay, graphics, audio, save data, controller support and the 3-station progression mechanic unless explicitly asked to change them.
-- Maintain SilentForest.html as the single self-contained, playable final game.
+- Maintain index.html as the single self-contained, playable final game.
+- For each future user task that changes the game, increase the main menu .menu-version in index.html by 0.1 exactly once (Beta 0.1 → Beta 0.2 → … → Beta 0.9 → Beta 1.0). Keep one decimal place. Verify the label before committing.
 
 ## 2. Maximum resource efficiency
 - Optimize for the user's ChatGPT Plus usage budget without sacrificing correctness or requested quality.

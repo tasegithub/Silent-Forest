@@ -773,6 +773,7 @@ Arrow impact, field ambiences, footstep and axe variations generated with Sound.
 #overlay .menu-stack button{border:0;border-left:2px solid #bca58070;border-radius:0;letter-spacing:.04em;background:linear-gradient(90deg,#87918023,transparent);font-weight:500;min-height:clamp(36px,6.6vh,54px)}
 #overlay .menu-stack .primary{background:#e1c99f;color:#16211b}
 .menu-meta{margin-top:3vh}
+.menu-version{margin-top:6px;color:#d5dcd6c9;font-size:11px;letter-spacing:.04em}
 .sf-opts nav{gap:0}.sf-opts nav button[aria-pressed=true]{background:#ddc48c0e}
 #panel .p-head{padding-bottom:10px;border-bottom:1px solid var(--border);align-items:center;margin-bottom:12px}
 #panel .set-actions{gap:7px!important}
@@ -26353,7 +26354,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuSettingsBtn"><span>Settings</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 18h10m4 0h4M3 12h9m4 0h5M7 4v4h4V4zm6 12v4h4v-4zm-1-6v4h4v-4z"/></svg></button>
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
-      <div class="menu-meta">${MODES[settings.mode]} · ${DIFFS[settings.diff].n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`;
+      <div class="menu-meta">${MODES[settings.mode]} · ${DIFFS[settings.diff].n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>
+      <small class="menu-version">Version: Beta 0.1</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>showStoryIntro());
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
