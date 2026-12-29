@@ -9997,7 +9997,12 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     }else if(ent.kind==="boar"){
       m.metalness=0;m.roughness=.92;
     }else if(ent.role==="boss"){
-      if(m.name==="Chieftain")atlasFinish(m,"raider",.86);
+      if(m.name==="Chieftain"){
+        atlasFinish(m,"raider",.92);
+        m.roughness=.83;
+        m.normalScale.multiplyScalar(.78);
+        m.color.multiplyScalar(1.12);
+      }
       else if(/iron|steel|brass/i.test(m.name))surfaceDetail(m,"metal",.48);
       else if(/Grip|Oxblood/.test(m.name))surfaceDetail(m,"hide",.62);
     }else if(ent.role==="bunkerBoss")atlasFinish(m,"warden",.94);
@@ -13171,7 +13176,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     for(const lx of [-.9,.9]) for(const lz of [-.38,.38]) mesh(new THREE.BoxGeometry(.12,.76,.12),M.trunk,tbl).position.set(lx,.38,lz);
     for(const bz_ of [-.92,.92]) mesh(new THREE.BoxGeometry(1.95,.1,.34),M.wood,tbl).position.set(0,.44,bz_);
     /* Pâine/friptură pe masă */
-    mesh(new THREE.BoxGeometry(.36,.12,.24),M.meat,tbl).position.set(-.35,.90,.08);
+    mesh(new THREE.BoxGeometry(.36,.12,.24),M.meat,tbl).position.set(-.35,.90,-.36);
     mesh(new THREE.CylinderGeometry(.14,.16,.14,8),M.wood,tbl).position.set(.38,.91,-.12);
     addBoxCollider(k1x,k1z,gateAng,0,0,1.18,.82,"both",0.92);
     /* Ceaun mare pe trepied deasupra focului de bucătărie */
@@ -13185,8 +13190,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     mesh(new THREE.CylinderGeometry(.48,.58,.14,10),M.stone,caulG).position.y=.07;
     mesh(new THREE.CylinderGeometry(.32,.36,.10,8),M.emberBed,caulG,false).position.y=.16;
-    mesh(new THREE.SphereGeometry(.38,10,8),M.iron,caulG).position.y=.62;
-    mesh(new THREE.CylinderGeometry(.34,.34,.04,10),matStew,caulG).position.y=.86;
+    // Leave the rim open above the stew for the ladle.
+    mesh(new THREE.SphereGeometry(.38,10,8,0,Math.PI*2,.84,Math.PI-.84),M.iron,caulG).position.y=.62;
+    mesh(new THREE.CylinderGeometry(.283,.30,.04,10),matStew,caulG).position.y=.854;
     addCollider(caulX,caulZ,.62);
     /* Plită de piatră cu jar lângă ceaun */
     const grX=k1x+_cPerpX*2.5-_cDirX*1.4, grZ=k1z+_cPerpZ*2.5-_cDirZ*1.4, grY=heightAt(grX,grZ);
@@ -13220,9 +13226,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const fgRf=mesh(new THREE.BoxGeometry(4.8,.16,3.4),M.bear,fgG); fgRf.position.set(0,2.78,0); fgRf.rotation.x=-.12;
     /* Cuptor de fierărie din piatră + horn + jar fierbinte */
     mesh(new THREE.BoxGeometry(1.55,1.15,1.15),M.stone,fgG).position.set(-1.1,.58,-.75);
-    mesh(new THREE.CylinderGeometry(.35,.58,1.8,7),M.stone,fgG).position.set(-1.1,2.0,-.75);
-    mesh(new THREE.BoxGeometry(.95,.22,.65),M.emberBed,fgG,false).position.set(-1.1,1.16,-.65);
-    mesh(new THREE.BoxGeometry(.42,.08,.12),matHotIron,fgG,false).position.set(-1.1,1.30,-.65);
+    // Keep the hot stock clear of the flue and within reach of the tongs.
+    mesh(new THREE.CylinderGeometry(.35,.42,1.8,7),M.stone,fgG).position.set(-1.1,2.0,-.90);
+    mesh(new THREE.BoxGeometry(.95,.22,.65),M.emberBed,fgG,false).position.set(-1.1,1.16,-.54);
+    mesh(new THREE.BoxGeometry(.42,.08,.12),matHotIron,fgG,false).position.set(-1.20,1.30,-.36);
     const fgLight=new THREE.PointLight(0xff6611,26,14,2.0); fgLight.position.set(-1.1,1.55,-.35); fgG.add(fgLight);
     CITADEL.fgLight=fgLight;
     /* Nicovală pe butuc de lemn */
@@ -13276,27 +13283,30 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         animSpd:0, yaw:0, workPhase:0, fxCd:0,
         glb:null, mixer:null, glbActs:null, curAnim:null, atkAnimT:0, animLockT:0
       };
+      for(const st of stations)st.ground=heightAt(st.x,st.z);
+      if(role==="blacksmith")w.hotIron=matHotIron;
       CITADEL.workers.push(w);
       return w;
     };
+    const contact=(group,x,y,z)=>new THREE.Vector3(x,y,z).applyQuaternion(group.quaternion).add(group.position);
     const fgForgePt=fgWorld(-1.1, 0.35), fgAnvilPt=fgWorld(0.45, 0.95), fgQuenchPt=fgWorld(1.55, 0.35);
     const fgForgeLook=fgWorld(-1.1, -0.75), fgAnvilLook=fgWorld(0.45, 0.15), fgQuenchLook=fgWorld(1.55, -0.55);
     makeCitadelWorker("blacksmith",[
-      {x:fgAnvilPt.x, z:fgAnvilPt.z, lx:fgAnvilLook.x, lz:fgAnvilLook.z, dur:3.8, act:"hammer"},
-      {x:fgForgePt.x, z:fgForgePt.z, lx:fgForgeLook.x, lz:fgForgeLook.z, dur:2.6, act:"forge"},
-      {x:fgQuenchPt.x, z:fgQuenchPt.z, lx:fgQuenchLook.x, lz:fgQuenchLook.z, dur:2.0, act:"quench"}
+      {x:fgAnvilPt.x, z:fgAnvilPt.z, lx:fgAnvilLook.x, lz:fgAnvilLook.z, dur:3.8, act:"hammer", period:.95, contact:contact(fgG,.45,.93,.15)},
+      {x:fgForgePt.x, z:fgForgePt.z, lx:fgForgeLook.x, lz:fgForgeLook.z, dur:2.6, act:"forge", period:1.7, contact:contact(fgG,-1.20,1.34,-.32)},
+      {x:fgQuenchPt.x, z:fgQuenchPt.z, lx:fgQuenchLook.x, lz:fgQuenchLook.z, dur:2.0, act:"quench", period:1.56, contact:contact(fgG,1.55,.81,-.55)}
     ]);
     const arBenchPt=arWorld(-0.45, 0.32), arWheelPt=arWorld(1.25, 0.45), arRackPt=arWorld(-1.4, 1.05);
     const arBenchLook=arWorld(-0.45, -0.65), arWheelLook=arWorld(1.25, -0.45), arRackLook=arWorld(-1.65, 0.55);
     makeCitadelWorker("weaponsmith",[
-      {x:arBenchPt.x, z:arBenchPt.z, lx:arBenchLook.x, lz:arBenchLook.z, dur:3.6, act:"craft"},
-      {x:arWheelPt.x, z:arWheelPt.z, lx:arWheelLook.x, lz:arWheelLook.z, dur:2.8, act:"grind"},
-      {x:arRackPt.x,  z:arRackPt.z,  lx:arRackLook.x,  lz:arRackLook.z,  dur:2.2, act:"inspect"}
+      {x:arBenchPt.x, z:arBenchPt.z, lx:arBenchLook.x, lz:arBenchLook.z, dur:3.6, act:"craft", period:.76, contact:contact(arG,-.68,.975,-.63)},
+      {x:arWheelPt.x, z:arWheelPt.z, lx:arWheelLook.x, lz:arWheelLook.z, dur:2.8, act:"grind", period:1.4, contact:contact(arG,1.25,1.16,-.45)},
+      {x:arRackPt.x,  z:arRackPt.z,  lx:arRackLook.x,  lz:arRackLook.z,  dur:2.2, act:"inspect", period:1.93, contact:contact(arG,-1.65,1.4,.55)}
     ]);
     makeCitadelWorker("cook",[
-      {x:caulX+_cPerpX*1.13, z:caulZ+_cPerpZ*1.13, lx:caulX, lz:caulZ, dur:4.0, act:"stir"},
-      {x:grX+_cPerpX*1.16,   z:grZ+_cPerpZ*1.16,   lx:grX,   lz:grZ,   dur:3.0, act:"grill"},
-      {x:k1x-_cDirX*1.48,    z:k1z-_cDirZ*1.48,     lx:k1x,   lz:k1z,   dur:2.4, act:"prep"}
+      {x:caulX+_cPerpX*1.13, z:caulZ+_cPerpZ*1.13, lx:caulX, lz:caulZ, dur:4.0, act:"stir", period:1.58, contact:contact(caulG,0,.867,0)},
+      {x:grX+_cPerpX*1.16,   z:grZ+_cPerpZ*1.16,   lx:grX,   lz:grZ,   dur:3.0, act:"grill", period:1.72, contact:contact(grG,-.19,.933,0)},
+      {x:k1x-_cDirX*1.48,    z:k1z-_cDirZ*1.48,     lx:k1x,   lz:k1z,   dur:2.4, act:"prep", period:.52, contact:contact(tbl,-.32,.962,-.399)}
     ]);
 
     /* 4 stindarde cu stemă tribală și torțe care luminează aleea centrală spre altar */
@@ -13960,11 +13970,88 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(neck)neck.attach(loop);
     key.visible=!S.cabinKeyLooted;
   }
+  // Solve in world space, keeping both bone lengths and the original twist.
+  // Shared by the chief's baked steps and the workers' live reaches.
+  const reachLimb=(()=>{
+    const V=THREE.Vector3,start=new V(),joint=new V(),axis=new V(),bend=new V(),dir=new V(),aim=new V();
+    const turn=new THREE.Quaternion(),parent=new THREE.Quaternion(),inv=new THREE.Quaternion();
+    function point(bone,child,from,to,weight){
+      child.getWorldPosition(dir).sub(from).normalize();
+      turn.setFromUnitVectors(dir,aim.subVectors(to,from).normalize());
+      bone.parent.getWorldQuaternion(parent);
+      turn.premultiply(inv.copy(parent).invert()).multiply(parent).multiply(bone.quaternion);
+      bone.quaternion.slerp(turn,weight);
+    }
+    return (upper,lower,end,goal,pole,weight=1)=>{
+      upper.getWorldPosition(start);
+      const a=lower.getWorldPosition(joint).distanceTo(start),b=end.getWorldPosition(dir).distanceTo(joint);
+      axis.subVectors(goal,start);
+      const d=clamp(axis.length(),Math.abs(a-b)+.001,a+b-.001),along=(a*a-b*b+d*d)/(2*d);
+      axis.normalize();
+      bend.copy(pole).addScaledVector(axis,-pole.dot(axis)).normalize();
+      joint.copy(start).addScaledVector(axis,along).addScaledVector(bend,Math.sqrt(Math.max(0,a*a-along*along)));
+      point(upper,lower,start,joint,weight);
+      lower.getWorldPosition(joint);
+      point(lower,end,joint,goal,weight);
+    };
+  })();
+
+  // One full left/right cycle in unscaled rig units. Bake once on the existing
+  // skeleton before attaching it, retaining the idle axe and shield grips.
+  const chiefStride={walk:1.32,run:2.14};
+  function buildChiefGaits(rig,idle){
+    const bone=name=>rig.getObjectByName(name),hips=bone("hips"),chest=bone("chest"),head=bone("head");
+    const mixer=new THREE.AnimationMixer(rig);
+    mixer.clipAction(idle).play();mixer.update(0);
+    const V=THREE.Vector3,Q=THREE.Quaternion,x=new V(1,0,0),y=new V(0,1,0),goal=new V(),rot=new Q(),roll=new Q();
+    const joints=[hips,chest,head];
+    const legs=["l","r"].map((side,i)=>{
+      const thigh=bone("upperleg"+side),shin=bone("lowerleg"+side),foot=bone("foot"+side),arm=bone("upperarm"+side);
+      joints.push(thigh,shin,foot,arm);
+      const flat=foot.getWorldQuaternion(new Q()).premultiply(rot.setFromAxisAngle(y,i?.1:-.23));
+      return {thigh,shin,foot,arm,flat,sign:i?-1:1,pole:new V(i?-.12:.12,0,1)};
+    });
+    const rest=joints.map(o=>o.quaternion.clone());
+    function bake(name,stance,lift){
+      const run=name==="run",times=[],positions=[],values=joints.map(()=>[]);
+      for(let i=0;i<=48;i++){
+        const phase=(i%48)/48,angle=2*Math.PI*phase,step=Math.cos(angle),shift=Math.sin(angle);
+        joints.forEach((o,j)=>o.quaternion.copy(rest[j]));
+        hips.position.set(.032*shift,(run?1.078:1.105)+(run?.079:.044)*shift*shift,-.014);
+        hips.rotation.set(0,-.075*step,-.025*shift);
+        chest.rotation.set(run?.15:.045,.17*step,.034*shift);
+        head.rotateY(-.085*step);
+        for(const {thigh,shin,foot,arm,flat,sign,pole} of legs){
+          const t=(phase+(sign<0?.5:0))%1,u=Math.max(0,(t-stance)/(1-stance));
+          // The planted boot travels exactly opposite the root. Ease its return
+          // through toe-off, knee lift and heel lead before the next contact.
+          const reach=chiefStride[name]*(stance/2-t+u*u*(3-2*u));
+          const swing=Math.sin(Math.PI*u);
+          goal.set(.204*sign,.177+lift*swing,reach-.025);
+          reachLimb(thigh,shin,foot,goal,pole);
+          foot.quaternion.copy(shin.getWorldQuaternion(rot).invert()).multiply(
+            roll.setFromAxisAngle(x,swing*((run?.57:.29)*Math.cos(Math.PI*u)+.1)).multiply(flat));
+          arm.quaternion.premultiply(rot.setFromAxisAngle(x,sign*step*(run?.32:.19)));
+        }
+        times.push(i/48);positions.push(...hips.position.toArray());
+        joints.forEach((o,j)=>values[j].push(...o.quaternion.toArray()));
+      }
+      const tracks=[new THREE.VectorKeyframeTrack("hips.position",times,positions)];
+      joints.forEach((o,j)=>tracks.push(new THREE.QuaternionKeyframeTrack(o.name+".quaternion",times,values[j])));
+      const replaced=new Set(tracks.map(t=>t.name));
+      return new THREE.AnimationClip(name,1,tracks.concat(idle.tracks.filter(t=>!replaced.has(t.name))));
+    }
+    const clips={walk:bake("walk",.55,.105),run:bake("run",.36,.215)};
+    mixer.stopAllAction();
+    return clips;
+  }
   function attachRiggedGLB(ent, gltf, exactScale, yawOff=0, tintHex=null, collarH=0.92){
     if(!ent||!ent.group||!gltf||!gltf.scene||ent.glb) return;
     const cloneFn=(SkeletonUtils&&SkeletonUtils.clone)?SkeletonUtils.clone:(o=>o.clone(true));
     const root=cloneFn(gltf.scene);
     /* Folosim scara exactă calibrată pe bind-pose (fără Box3 pe SkinnedMesh care distorsionează dimensiunile!) */
+    const chiefIdle=ent.role==="boss"&&gltf.animations?.find(c=>c.name==="Idle");
+    const gait=chiefIdle&&buildChiefGaits(root,chiefIdle);
     root.scale.multiplyScalar(exactScale);
     root.position.set(0,0,0);
     if(yawOff) root.rotation.y+=yawOff;
@@ -14052,10 +14139,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         return null;
       };
       const cIdle=prepClip(findClip([/^idle$/i, /idle_a/i, /idle/i, /breath/i, /stand/i]), false);
-      /* Walking_B keeps the Citadel chief steady through each step. */
-      const bossWalk=ent.role==="boss" && findClip([/^Walking_B$/i]);
-      const cWalk=prepClip(bossWalk || findClip([/^walk$/i, /walking_a/i, /walk/i, /trot/i]), false);
-      const cRun=prepClip(findClip([/^run$/i, /running_a/i, /gallop/i, /run/i, /sprint/i]), false);
+      const cWalk=gait?.walk||prepClip(findClip([/^walk$/i, /walking_a/i, /walk/i, /trot/i]), false);
+      const cRun=gait?.run||prepClip(findClip([/^run$/i, /running_a/i, /gallop/i, /run/i, /sprint/i]), false);
       const cAtk=prepClip(findClip([/^attack$/i, /melee_attack/i, /ranged_shoot/i, /attack/i, /bite/i, /chop/i]), false);
       const cDead=prepClip(findClip([/^death$/i, /death_a/i, /death/i, /die/i]), true);
       const acts={};
@@ -14104,7 +14189,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(_cDot<-5.0) vis=false;
       }
       if(ent.glb) ent.glb.visible=vis;
-      if(!vis) return;
+      if(!vis){
+        if(ent.role==="boss")ent.gaitTravel=undefined;
+        return;
+      }
       if(_ad2>2500){
         ent._animAcc=(ent._animAcc||0)+dt;
         ent._animSkip=((ent._animSkip||0)+1)%(_ad2>10000?3:2);
@@ -14137,6 +14225,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       next.enabled=true;
       next.setEffectiveWeight(1);
       next.reset();
+      if(ent.role==="boss"&&chiefStride[cur]&&chiefStride[want])next.time=prev.time;
       if(want==="death"||want==="attack") next.setLoop(THREE.LoopOnce,1);
       else next.setLoop(THREE.LoopRepeat,Infinity);
       if(want==="death") next.clampWhenFinished=true;
@@ -14148,6 +14237,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(next){
       if(isDead||want==="attack"){
         next.timeScale=1.0;
+      } else if(ent.role==="boss"&&chiefStride[want]){
+        const travel=ent.gaitTravel??spd*dt;
+        next.timeScale=travel/(Math.max(dt,.001)*chiefStride[want]*ent.glbBaseScale*ent.group.scale.x);
       } else if(ent.kind==="wolf"&&canineStride[want]){
         next.timeScale=spd*next.getClip().duration/(canineStride[want]*ent.glbBaseScale*ent.group.scale.x);
       } else if(want==="walk"){
@@ -14158,6 +14250,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         next.timeScale=1.0;
       }
     }
+    if(ent.role==="boss")ent.gaitTravel=undefined;
     ent.mixer.update(dt);
   }
   (function loadCreatureGLBs(){
@@ -14517,19 +14610,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               w.group.updateMatrixWorld(true);
               const ws=new THREE.Vector3(); rH.getWorldScale(ws);
               const sc=1.0/Math.max(0.0001,(Math.abs(ws.x)+Math.abs(ws.y)+Math.abs(ws.z))/3);
-              const tl=new THREE.Group(); tl.scale.setScalar(sc);
-              tl.position.set(0, 0.11*sc, 0.02*sc); tl.rotation.set(1.15, 0.1, -0.25);
-              if(w.role==="cook"){
-                /* Polonic din lemn pentru bucătar */
-                mesh(new THREE.CylinderGeometry(.016,.018,.78,6),M.wood,tl).position.y=.32;
-                mesh(new THREE.SphereGeometry(.085,7,6),M.wood,tl).position.set(0,.72,.02);
-              } else {
-                /* Ciocan de fierar / armurier */
-                mesh(new THREE.CylinderGeometry(.02,.024,.56,6),M.wood,tl).position.y=.22;
-                mesh(new THREE.BoxGeometry(.10,.11,.22),M.iron,tl).position.set(0,.50,0);
-              }
-              mergeStaticGroupByMaterial(tl);
-              rH.add(tl);
+              fitWorkshopTools(w,rH,sc);
             }
           });
         }
@@ -20718,9 +20799,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const spP=ent._slopePitch||0, spR=ent._slopeRoll||0;
     if(ent.glb){
       ent.glb.rotation.x=telegraphPitch+flinchPitch+(grazePitch+eatPitch)*.16;
-      ent.glb.rotation.z=bank*(isSavage?1:.28)+flinchRoll;
+      const stepping=ent.role==="boss"&&chiefStride[ent.curAnim];
+      ent.glb.rotation.z=(stepping?0:bank*(isSavage?1:.28))+flinchRoll;
       const bs=ent.glbBaseScale||1;
-      ent.glb.scale.set(bs, bs*(1+breath), bs);
+      ent.glb.scale.set(bs, stepping?bs:bs*(1+breath), bs);
       if(ent.headBone && (ent.aiState==="Alert"||ent.aiState==="Idle") && ent.animSpd<0.8){
         const lookScan=Math.sin(poseTime*(ent.aiState==="Alert"?2.4:0.9)+(ent.homeX||0))*0.28;
         ent.headBone.rotation.y=lookScan;
@@ -21423,6 +21505,154 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
 
   /* ---- Sălbatici ---- */
+  // All tools share a palm socket. Local +Z runs along the handle, with the
+  // working face measured from the grip so the wrist can follow the contact.
+  function fitWorkshopTools(w,hand,scale){
+    const bone=name=>w.glb.getObjectByName("mixamorig"+name);
+    const socket=new THREE.Group();
+    socket.scale.setScalar(scale);
+    socket.position.y=.096*scale;
+    socket.rotation.x=-Math.PI/2;
+    hand.add(socket);
+    function tool(){
+      const g=new THREE.Group();g.visible=false;socket.add(g);return g;
+    }
+    function rod(g,length,material=M.wood,r=.018){
+      const m=mesh(new THREE.CylinderGeometry(r,r*1.1,length+.09,7),material,g);
+      m.rotation.x=Math.PI/2;m.position.z=(length-.09)/2;
+    }
+    function bar(g,material,x,y,z,width,height,length){
+      mesh(new THREE.BoxGeometry(width,height,length),material,g).position.set(x,y,z);
+    }
+    const a=tool(),b=tool(),c=w.role==="weaponsmith"?null:tool();
+    if(w.role==="blacksmith"){
+      rod(a,.5,M.wood,.022);
+      bar(a,M.iron,0,0,.48,.11,.22,.115);
+      for(const t of [b,c]){
+        for(const side of [-1,1]){
+          const jaw=mesh(new THREE.BoxGeometry(.018,.026,.51),M.iron,t);
+          jaw.position.z=.17;jaw.rotation.y=side*.13;
+        }
+        bar(t,M.steel,0,0,.17,.064,.052,.05);
+      }
+      bar(c,w.hotIron,0,0,.46,.065,.042,.23);
+    }else if(w.role==="weaponsmith"){
+      rod(a,.17);
+      bar(a,M.iron,0,0,.35,.072,.04,.43);
+      rod(b,.12);bar(b,M.iron,0,0,.11,.18,.04,.04);
+      bar(b,M.steel,0,0,.41,.082,.029,.56);
+    }else{
+      rod(a,.72);mesh(new THREE.SphereGeometry(.085,8,6),M.wood,a).position.z=.72;
+      rod(b,.5);bar(b,M.iron,0,0,.585,.135,.025,.20);
+      rod(c,.15);bar(c,M.steel,0,-.025,.31,.022,.102,.35);
+    }
+    socket.children.forEach(t=>mergeStaticGroupByMaterial(t));
+    const bones=[bone("Spine"),bone("Head"),bone("RightArm"),bone("RightForeArm"),hand,
+      bone("LeftArm"),bone("LeftForeArm"),bone("LeftHand")];
+    w.workRig={socket,bones,base:bones.map(o=>o.quaternion.clone()),active:false};
+  }
+
+  const poseWorker=(()=>{
+    const V=THREE.Vector3,Q=THREE.Quaternion,tip=new V(),goal=new V(),pole=new V(),forward=new V(),left=new V();
+    const q=new Q(),inv=new Q(),angles=new THREE.Euler();
+    function orient(bone,rotation,weight){
+      bone.parent.getWorldQuaternion(inv).invert().multiply(rotation);
+      bone.quaternion.slerp(inv,weight);
+    }
+    return (w,st,dt)=>{
+      const rig=w.workRig;
+      // Restore the mixer's inputs even for constant tracks and skipped frames.
+      if(rig?.active){
+        rig.bones.forEach((o,i)=>o.quaternion.copy(rig.base[i]));
+        w.glb.position.set(0,0,0);w.glb.rotation.y=0;
+        rig.active=false;
+      }
+      updateRiggedAnim(w,dt,w.animSpd,false);
+      if(!rig)return;
+      const weight=st&&w.glb.visible?smooth(.12,.55,w.workPhase)*smooth(0,.32,w.waitT):0;
+      rig.socket.visible=weight>0;
+      if(!weight)return;
+      rig.active=true;
+      rig.bones.forEach((o,i)=>rig.base[i].copy(o.quaternion));
+      const [spine,head,arm,elbow,hand,lArm,lElbow,lHand]=rig.bones;
+      // Navigation stops anywhere in the arrival radius. Settle the visual
+      // stance on its marker without moving the actor or its collider.
+      const yaw=Math.atan2(st.lx-st.x,st.lz-st.z);
+      w.glb.position.set(st.x-w.x,st.ground-w.group.position.y,st.z-w.z)
+        .applyQuaternion(inv.copy(w.group.quaternion).invert()).multiplyScalar(weight);
+      w.glb.rotation.y=Math.atan2(Math.sin(yaw-w.yaw),Math.cos(yaw-w.yaw))*weight;
+      forward.set(Math.sin(yaw),0,Math.cos(yaw));left.set(forward.z,0,-forward.x);
+      const time=w.workPhase,phase=(time/st.period)%1,s=Math.sin(phase*Math.PI*2),wave=.5-.5*Math.cos(phase*Math.PI*2);
+      let index=0,length=.48,face=0,pitch=0,roll=0,lean=.32,twist=.18,look=.65,brace=.30;
+      tip.copy(st.contact);
+      switch(st.act){
+        case "hammer":{
+          // Slow backswing, quick strike, short rebound and rest on the billet.
+          const up=smooth(.06,.56,phase)-smooth(.56,.82,phase)+.09*Math.sin(Math.PI*smooth(.82,1,phase));
+          pitch=.05-1.26*up;face=.11;
+          tip.addScaledVector(forward,-.46*up);tip.y+=.82*up;
+          lean=.45-.36*up;twist=.18-.32*up;brace=.23+.10*up;
+          break;
+        }
+        case "forge":
+          index=1;length=.42;lean=.14+.16*wave;look=.32;
+          tip.addScaledVector(forward,-.08*(1-wave)).addScaledVector(left,.10*s);
+          tip.y+=.055*(1-wave);pitch=-.29;roll=.42*s;break;
+        case "quench":
+          index=2;length=.575;pitch=.26+.47*wave;lean=.16+.29*wave;
+          tip.y+=.34*(1-wave);tip.addScaledVector(forward,-.06*(1-wave));break;
+        case "craft":
+          // Pressure on the forward filing stroke, clearance on the return.
+          length=.47-.064*s;face=.02;pitch=.035;
+          tip.y+=.066*Math.max(0,s);tip.addScaledVector(left,.105*Math.sin(time*2.4));
+          lean=.42+.12*wave;twist=.28-.14*s;brace=.50;break;
+        case "grind":
+          index=1;length=.32+.24*wave;face=.015;roll=.36+.11*s;
+          lean=.26-.12*wave;look=.46;brace=.44-.13*wave;break;
+        case "inspect":
+          index=1;length=.55;pitch=-.32-.67*wave;roll=1.1*s;
+          tip.set(st.x,st.ground+1.35+.32*wave,st.z).addScaledVector(forward,.83-.19*wave);
+          lean=.05;look=.27-.35*wave;twist=.14*s;brace=.39;break;
+        case "stir":
+          length=.72;pitch=.50+.10*s;roll=.28*s;
+          tip.addScaledVector(left,.158*s).addScaledVector(forward,.24*wave-.16);
+          tip.y+=.018*Math.cos(time*8);lean=.29+.16*wave;twist=.25+.22*s;break;
+        case "grill":{
+          const lift=smooth(.36,.61,phase)-smooth(.66,.92,phase);
+          index=1;length=.61;pitch=.05-.09*lift;roll=.64*lift;
+          tip.addScaledVector(forward,-.06*(1-wave)).addScaledVector(left,.067*s);
+          tip.y+=.14*lift;lean=.42-.14*lift;break;
+        }
+        case "prep":
+          index=2;length=.465;face=.076;pitch=-.22*wave;lean=.62-.065*wave;twist=.34;
+          tip.addScaledVector(left,.085*Math.sin(time*3)).addScaledVector(forward,.026*s);
+          tip.y+=.14*wave;brace=.48;break;
+      }
+      rig.socket.children.forEach((o,i)=>o.visible=i===index);
+      orient(spine,q.setFromEuler(angles.set(lean,yaw+twist,0,"YXZ")),weight);
+      orient(head,q.setFromEuler(angles.set(look,yaw+.08*s,0,"YXZ")),weight);
+      const heading=Math.atan2(tip.x-st.x+.17*left.x,tip.z-st.z+.17*left.z);
+      q.setFromEuler(angles.set(pitch,heading,roll,"YXZ"));
+      // Let the shaft pivot across the palm instead of bending the wrist
+      // through the full angle of the hammer swing or ladle dip.
+      const tilt=st.act==="stir"||st.act==="quench"?pitch+.28:pitch*.68;
+      rig.socket.rotation.x=tilt-Math.PI/2;
+      goal.set(0,face-.096*Math.sin(tilt),-length-.096*Math.cos(tilt)).applyQuaternion(q).add(tip);
+      pole.copy(left).negate();pole.y=-1;
+      reachLimb(arm,elbow,hand,goal,pole,weight);
+      orient(hand,q.multiply(inv.copy(rig.socket.quaternion).invert()),weight);
+      // Counterbalance with the free arm, or bring it up to steady the work.
+      goal.set(st.x,st.ground+.84+brace*.52,st.z).addScaledVector(forward,brace).addScaledVector(left,.28-.045*s);
+      if(st.act==="craft"||st.act==="prep"){
+        goal.y=st.contact.y+.045;
+        goal.addScaledVector(left,-.13).addScaledVector(forward,.055);
+      }
+      pole.copy(left);pole.y=-1;
+      reachLimb(lArm,lElbow,lHand,goal,pole,weight);
+      orient(lHand,q.setFromEuler(angles.set(1.94,yaw-.2,0,"YXZ")),weight);
+    };
+  })();
+
   function updateCitadelWorkers(dt){
     const dCit=dist(S.px,S.pz,CITADEL.x,CITADEL.z);
     if(CITADEL.gateLight) CITADEL.gateLight.intensity=(dCit<66 ? (42+Math.sin(elapsed*11)*5) : 0);
@@ -21451,7 +21681,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       } else if(w.fleeing&&(godMode||dPl>26)){
         w.fleeing=false;
       }
-      let dx=0, dz=0, sp=0, lookX=w.x, lookZ=w.z+1;
+      let dx=0, dz=0, sp=0, lookX=w.x, lookZ=w.z+1, work=null;
       if(w.fleeing){
         const fx=w.fleeX-w.x, fz=w.fleeZ-w.z, fd=Math.hypot(fx,fz);
         if(fd>1.2){ dx=fx/fd; dz=fz/fd; sp=4.6; lookX=w.fleeX; lookZ=w.fleeZ; }
@@ -21463,20 +21693,23 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           dx=tx/td; dz=tz/td; sp=1.55; lookX=st.x; lookZ=st.z;
         } else {
           lookX=st.lx; lookZ=st.lz; sp=0;
-          w.waitT-=dt; w.fxCd-=dt;
-          if(w.fxCd<=0){
+          if(!w.workPhase)w.fxCd=st.period*(st.act==="hammer"?.82:.5);
+          work=st;
+          w.waitT-=dt;
+          w.workPhase+=dt;
+          w.fxCd-=dt;
+          if(w.fxCd<=0&&w.waitT>.32){
+            const {x,y,z}=st.contact;
             if(st.act==="hammer"){
-              w.atkAnimT=0.55; w.fxCd=0.95;
+              w.fxCd+=st.period;
               if(dPl<22) Aud.mine();
-              for(let k=0;k<5;k++) sparks.spawn(st.lx+(Math.random()-.5)*.2, heightAt(st.lx,st.lz)+.95, st.lz+(Math.random()-.5)*.2, (Math.random()-.5)*2.2, 1.4+Math.random()*1.8, (Math.random()-.5)*2.2, .55);
+              for(let k=0;k<5;k++) sparks.spawn(x+(Math.random()-.5)*.2,y,z+(Math.random()-.5)*.2,(Math.random()-.5)*2.2,1.4+Math.random()*1.8,(Math.random()-.5)*2.2,.55);
             } else if(st.act==="forge"||st.act==="grind"){
-              w.atkAnimT=0.45; w.fxCd=0.85;
-              for(let k=0;k<3;k++) sparks.spawn(st.lx+(Math.random()-.5)*.25, heightAt(st.lx,st.lz)+1.05, st.lz+(Math.random()-.5)*.25, (Math.random()-.5)*1.2, 1.2+Math.random()*1.4, (Math.random()-.5)*1.2, .5);
+              w.fxCd+=st.act==="forge"?st.period:st.period/2;
+              for(let k=0;k<3;k++) sparks.spawn(x+(Math.random()-.5)*.12,y,z+(Math.random()-.5)*.12,(Math.random()-.5)*1.2,1.2+Math.random()*1.4,(Math.random()-.5)*1.2,.5);
             } else if(st.act==="quench"||st.act==="stir"||st.act==="grill"){
-              w.atkAnimT=0.5; w.fxCd=0.85;
-              smoke.spawn(st.lx+(Math.random()-.5)*.2, heightAt(st.lx,st.lz)+.95, st.lz+(Math.random()-.5)*.2, (Math.random()-.5)*.2, .75+Math.random()*.4, (Math.random()-.5)*.2, 1.2);
-            } else {
-              w.atkAnimT=0.45; w.fxCd=1.3;
+              w.fxCd+=st.act==="quench"?st.period:.85;
+              smoke.spawn(x+(Math.random()-.5)*.2,y,z+(Math.random()-.5)*.2,(Math.random()-.5)*.2,.75+Math.random()*.4,(Math.random()-.5)*.2,1.2);
             }
           }
           if(w.waitT<=0){
@@ -21507,6 +21740,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         w.stuckT=0;
         w.animSpd+=(0-w.animSpd)*Math.min(1,dt*10);
       }
+      if(!work||w.stations[w.stIdx]!==work)w.workPhase=0;
       if(w.animSpd<0.15) w.animSpd=0;
       const targetYaw=Math.atan2(lookX-w.x, lookZ-w.z);
       let dYaw=targetYaw-w.yaw;
@@ -21518,7 +21752,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(w.glb){
         const wantSh=(!citadelUnderAttack && dPl<12);
         if(w._shOn!==wantSh){ w._shOn=wantSh; w.glb.traverse(o=>{ if(o.isMesh) o.castShadow=wantSh; }); }
-        if(w.group.visible) updateRiggedAnim(w, dt, w.animSpd, false);
+        if(w.group.visible) poseWorker(w,work,dt);
       }
     }
   }
@@ -22002,15 +22236,20 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(wantSh&&!isBigBoss) _savShCount++;
         if(s._shOn!==wantSh){ s._shOn=wantSh; s.glb.traverse(o=>{ if(o.isMesh) o.castShadow=wantSh; }); }
         if(g.visible){
+          if(isBoss){
+            // Accumulate distance between rendered poses, including frames
+            // skipped by the distant-actor animation budget.
+            s.gaitTravel=(s.gaitTravel||0)+actualSSpd*dt;
+          }
           if(d>34){
             s._animAcc=(s._animAcc||0)+dt;
             if(s._animAcc>=0.055){
-              updateRiggedAnim(s, s._animAcc, s.animSpd, false);
+              updateRiggedAnim(s, s._animAcc, isBoss?actualSSpd:s.animSpd, false);
               applyLayeredEntityPose(s, s._animAcc, true);
               s._animAcc=0;
             }
           } else {
-            updateRiggedAnim(s, dt, s.animSpd, false);
+            updateRiggedAnim(s, dt, isBoss?actualSSpd:s.animSpd, false);
             applyLayeredEntityPose(s, dt, true);
           }
         }
