@@ -1034,7 +1034,7 @@ body.fallen:before{animation:fadeLife .78s ease-out both}
     <div style="display:flex;gap:8px"><button type="button" id="clearPinBtn" style="padding:6px 10px;font-size:11px">Clear Pin</button><button type="button" id="closeFullMap" class="p-close" aria-label="Close">×</button></div>
   </div>
   <canvas id="fullMapCanvas" width="960" height="960"></canvas>
-  <div class="fmap-foot"><span>▲ You</span><span>⌂ Shelter</span><span>● Fire</span><span>◆ Pin</span><span id="fmapTowerLeg" style="display:none">◆ Tower</span><span id="fmapCitadelLeg" style="display:none;color:#ff7b6b">♜ Citadel</span><span id="fmapCabinLeg" style="display:none;color:#68d8b0">⌂ Cabin</span><span id="fmapBunkerLeg" style="display:none;color:#7ad0ff">■ Bunker</span></div>
+  <div class="fmap-foot"><span>▲ You</span><span>⌂ Shelter</span><span>● Fire</span><span>◆ Pin</span><span id="fmapTowerLeg" style="display:none">◆ Tower</span><span id="fmapCitadelLeg" style="display:none;color:#ff7b6b">♜ Citadel</span><span id="fmapCabinLeg" style="display:none;color:#68d8b0">⌂ Cabin</span><span id="fmapBunkerLeg" style="display:none;color:#7ad0ff">■ Bunker</span><span id="fmapWaterfallLeg" style="display:none;color:#5ce0ff">≈ Spring</span><span id="fmapRuinsLeg" style="display:none;color:#d6c7a4">∏ Ruins</span><span id="fmapCampLeg" style="display:none;color:#e8a26a">△ Camp</span></div>
 </div></div>
 <div id="touchControls" aria-label="Virtual Xbox Controller">
   <div class="vp-cluster vp-left">
@@ -6378,7 +6378,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     }
     return best;
   }
-  let WRECK_PAD = null;
+  let WRECK_PAD = null, WATERFALL = null, OLD_CAMP = null, RUINS = null;
   function heightAt(x,z){
     const noise = Math.sin(x*0.045+Math.sin(z*0.03)*1.7)*Math.cos(z*0.04-x*0.01)*3.2
       + Math.sin(x*0.11+z*0.07)*1.1 + Math.sin(x*0.23-z*0.19)*0.35;
@@ -6413,6 +6413,14 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     if(WRECK_PAD){
       const wkd = dist(x,z,WRECK_PAD.x,WRECK_PAD.z);
       if(wkd<15.5){ const wk=smooth(15.5,8.5,wkd); _h = _h*(1-wk) + WRECK_PAD.y*wk; }
+    }
+    if(OLD_CAMP){
+      const ocd = dist(x,z,OLD_CAMP.x,OLD_CAMP.z);
+      if(ocd<11.5){ const ok=smooth(11.5,5.8,ocd); _h = _h*(1-ok) + OLD_CAMP.y*ok; }
+    }
+    if(RUINS){
+      const rud = dist(x,z,RUINS.x,RUINS.z);
+      if(rud<14.5){ const rk=smooth(14.5,8.2,rud); _h = _h*(1-rk) + RUINS.y*rk; }
     }
     if(CITADEL.altarX!=null){
       const ad = dist(x,z,CITADEL.altarX,CITADEL.altarZ);
@@ -6494,6 +6502,101 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       best = { x:cx, z:cz, rot:0.52, y:Math.max(1.35, heightAt(cx,cz)) };
     }
     return best;
+  })();
+  /* ---- Puncte de interes naturale & explorare: Cascadă/Izvor, Tabără Abandonată și Ruine Vechi ---- */
+  WATERFALL = (()=>{
+    const wfRand = seededRandom(worldId + 503);
+    const lakeOrder = LAKES.slice().sort((a,b)=>{
+      const aBnk = (Math.hypot(a.x-BUNKER.lakeX, a.z-BUNKER.lakeZ) < 5) ? 1 : 0;
+      const bBnk = (Math.hypot(b.x-BUNKER.lakeX, b.z-BUNKER.lakeZ) < 5) ? 1 : 0;
+      if(aBnk !== bBnk) return aBnk - bBnk;
+      return dist(a.x,a.z,SPAWN.x,SPAWN.z) - dist(b.x,b.z,SPAWN.x,SPAWN.z);
+    });
+    let best = null, bestScore = -1e9;
+    for(const lk of lakeOrder){
+      const lkIdx = LAKES.indexOf(lk) + 1;
+      for(let i=0; i<32; i++){
+        const ang = (i/32)*Math.PI*2 + wfRand()*0.12;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        let shoreR = lk.r * 1.02;
+        for(let r=lk.r*0.72; r<=lk.r*1.38; r+=1.2){
+          if(heightAt(lk.x + ca*r, lk.z + sa*r) > 0.12){ shoreR = r; break; }
+        }
+        const px = lk.x + ca*shoreR, pz = lk.z + sa*shoreR;
+        const bx = lk.x + ca*(shoreR + 4.8), bz = lk.z + sa*(shoreR + 4.8);
+        if(Math.hypot(bx, bz) > RADIUS - 42) continue;
+        if(dist(px,pz,BUNKER.x,BUNKER.z) < 34 || dist(px,pz,CABIN.x,CABIN.z) < 34) continue;
+        if(dist(px,pz,CITADEL.x,CITADEL.z) < 52 || dist(px,pz,TOWER.x,TOWER.z) < 34) continue;
+        if(dist(px,pz,SPAWN.x,SPAWN.z) < 28) continue;
+        const backH = heightAt(bx, bz);
+        const sc = backH*2.4 - Math.abs(dist(px,pz,SPAWN.x,SPAWN.z)-165)*0.012;
+        if(sc > bestScore){
+          bestScore = sc;
+          best = {
+            x: Math.round(px*10)/10, z: Math.round(pz*10)/10,
+            backX: Math.round(bx*10)/10, backZ: Math.round(bz*10)/10,
+            plungeX: Math.round((lk.x + ca*(shoreR - 1.5))*10)/10,
+            plungeZ: Math.round((lk.z + sa*(shoreR - 1.5))*10)/10,
+            rot: Math.atan2(-ca, -sa),
+            lakeIdx: lkIdx, y: Math.max(0.2, heightAt(px, pz))
+          };
+        }
+      }
+      if(best) break;
+    }
+    if(!best){
+      const lk = LAKES[0];
+      const px = lk.x + lk.r + 1.5, pz = lk.z;
+      best = { x:px, z:pz, backX:px+4.8, backZ:pz, plungeX:px-1.6, plungeZ:pz, rot:-Math.PI/2, lakeIdx:1, y:Math.max(0.2,heightAt(px,pz)) };
+    }
+    return best;
+  })();
+  OLD_CAMP = (()=>{
+    const lk = LAKES[1] || LAKES[0];
+    let best = null, bestScore = -1e9;
+    for(let i=0; i<36; i++){
+      const ang = 0.25 + (i/36)*Math.PI*2;
+      const cx = lk.x + Math.cos(ang)*(lk.r + 9.5), cz = lk.z + Math.sin(ang)*(lk.r + 9.5);
+      if(Math.hypot(cx, cz) > RADIUS - 38) continue;
+      if(nearAnyLake(cx, cz, 4.5)) continue;
+      if(dist(cx,cz,BUNKER.x,BUNKER.z) < 32 || dist(cx,cz,WATERFALL.x,WATERFALL.z) < 34) continue;
+      if(dist(cx,cz,CABIN.x,CABIN.z) < 32 || dist(cx,cz,CITADEL.x,CITADEL.z) < 46 || dist(cx,cz,TOWER.x,TOWER.z) < 32) continue;
+      if(dist(cx,cz,SPAWN.x,SPAWN.z) < 28) continue;
+      const hy = heightAt(cx, cz);
+      if(hy < 1.1 || hy > 5.5) continue;
+      let flat = 0;
+      for(const [dx,dz] of [[4,0],[-4,0],[0,4],[0,-4]]) flat += Math.abs(heightAt(cx+dx,cz+dz)-hy);
+      const sc = -flat - Math.abs(hy - 2.3)*0.6;
+      if(sc > bestScore){
+        bestScore = sc;
+        best = { x: Math.round(cx*10)/10, z: Math.round(cz*10)/10, y: Math.max(1.25, hy), rot: Math.atan2(lk.x-cx, lk.z-cz), lakeIdx: 2 };
+      }
+    }
+    if(!best){
+      const cx = lk.x + lk.r + 8, cz = lk.z + 5;
+      best = { x:cx, z:cz, y:Math.max(1.25, heightAt(cx,cz)), rot:Math.atan2(lk.x-cx, lk.z-cz), lakeIdx:2 };
+    }
+    return best;
+  })();
+  RUINS = (()=>{
+    const rRand = seededRandom(worldId + 911);
+    for(let tries=0; tries<450; tries++){
+      const ang = rRand()*Math.PI*2;
+      const rad = 95 + rRand()*225;
+      const rx = Math.cos(ang)*rad, rz = Math.sin(ang)*rad;
+      if(Math.hypot(rx, rz) > RADIUS - 56) continue;
+      if(nearAnyLake(rx, rz, 22)) continue;
+      const minSep = tries < 280 ? 92 : 64;
+      if(dist(rx,rz,SPAWN.x,SPAWN.z) < minSep || dist(rx,rz,CITADEL.x,CITADEL.z) < minSep+18) continue;
+      if(dist(rx,rz,TOWER.x,TOWER.z) < minSep || dist(rx,rz,CABIN.x,CABIN.z) < minSep) continue;
+      if(dist(rx,rz,BUNKER.x,BUNKER.z) < minSep || dist(rx,rz,OLD_CAMP.x,OLD_CAMP.z) < minSep*0.75) continue;
+      if(dist(rx,rz,WATERFALL.x,WATERFALL.z) < minSep*0.75) continue;
+      const hy = heightAt(rx, rz);
+      if(hy < 1.3 || hy > 6.2) continue;
+      return { x: Math.round(rx), z: Math.round(rz), y: Math.max(1.4, hy), rot: rRand()*Math.PI*2 };
+    }
+    const rx = 26, rz = -42;
+    return { x:rx, z:rz, y:Math.max(1.4, heightAt(rx,rz)), rot:0.7 };
   })();
 
   /* ---- Audio AAA 100% Web Audio API (fără fișiere externe) ---- */
@@ -6695,6 +6798,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       treeLanded(r){
         const pos={x:r.x+Math.sin(r.fallDir)*2.3,z:r.z+Math.cos(r.fallDir)*2.3};
         play("timber",.69,.86,1.04,0,pos);
+        if(window._startleBirds) window._startleBirds(pos.x, pos.z, 1.35);
       },
       mine(){ play("mine",.72,.92,1.12); },
       rustle(){ play("rustle",.55,.90,1.12); },
@@ -6783,6 +6887,64 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         }
       },
       bark(ref){ play("bark",.72,.92,1.10,0,ref); },
+      owl(ref){
+        if(!ctx||settings.muted)return;
+        if(!B.owl){
+          const sr=ctx.sampleRate,b=ctx.createBuffer(1,Math.ceil(sr*1.15),sr),d=b.getChannelData(0);
+          let ph=0,air=0;
+          for(let i=0;i<d.length;i++){
+            const t=i/sr; air=.9*air+.1*(Math.random()*2-1);
+            let env=0,freq=385;
+            if(t<.26){ env=Math.sin(Math.min(1,t/.26)*Math.PI); freq=395-22*(t/.26); }
+            else if(t>.38&&t<1.05){ const u=(t-.38)/.67; env=Math.sin(u*Math.PI)*Math.pow(1-u,.35); freq=360-38*u+6*Math.sin(u*14); }
+            ph+=2*Math.PI*freq/sr;
+            d[i]=env*(.68*Math.sin(ph)+.14*Math.sin(2*ph)+.08*air);
+          }
+          B.owl=b;
+        }
+        play("owl",.24,.90,1.08,0,ref);
+      },
+      flock(ref){
+        if(!ctx||settings.muted)return;
+        if(!B.wingFlap){
+          const sr=ctx.sampleRate,b=ctx.createBuffer(1,Math.ceil(sr*1.15),sr),d=b.getChannelData(0);
+          let lp=0;
+          for(let i=0;i<d.length;i++){
+            const t=i/sr; lp=.76*lp+.24*(Math.random()*2-1);
+            const beat=.45+.55*Math.pow(Math.abs(Math.sin(t*31.5+Math.sin(t*9)*1.4)),1.7);
+            const env=Math.min(1,t*14)*Math.exp(-t*2.4);
+            d[i]=lp*beat*env*.78;
+          }
+          B.wingFlap=b;
+        }
+        play("wingFlap",.34,.88,1.14,0,ref);
+        play("bird",.16,.96,1.18,.08,ref);
+      },
+      waterfall(gain,ref){
+        if(!ctx||settings.muted){ if(L.waterfall&&ctx) L.waterfall.g.gain.setTargetAtTime(0,ctx.currentTime,.2); return; }
+        if(!L.waterfall){
+          if(gain<=.002) return;
+          const pan=spatial(),g=ctx.createGain(),bp=ctx.createBiquadFilter(),lp=ctx.createBiquadFilter();
+          bp.type="lowshelf"; bp.frequency.value=240; bp.gain.value=4.5;
+          lp.type="lowpass"; lp.frequency.value=1850;
+          g.gain.value=0;
+          bp.connect(lp); lp.connect(g); g.connect(pan); pan.connect(fx);
+          const sr=ctx.sampleRate,buf=ctx.createBuffer(1,sr*3,sr),d=buf.getChannelData(0);
+          let b0=0,b1=0,b2=0;
+          for(let i=0;i<d.length;i++){
+            const w=Math.random()*2-1;
+            b0=.994*b0+w*.055; b1=.965*b1+w*.11; b2=.82*b2+w*.22;
+            const mod=.88+.12*Math.sin((i/sr)*2*Math.PI*.67)+.07*Math.sin((i/sr)*2*Math.PI*1.33);
+            d[i]=Math.max(-1,Math.min(1,(b0+b1+b2)*.42*mod));
+          }
+          const s=ctx.createBufferSource(); s.buffer=buf; s.loop=true; s.connect(bp); s.start();
+          pan.refDistance=7; pan.maxDistance=72; pan.rolloffFactor=1.15;
+          L.waterfall={g,s,pan,lp};
+        }
+        const now=ctx.currentTime;
+        if(ref) place(L.waterfall.pan,ref.x,ref.y,ref.z);
+        L.waterfall.g.gain.setTargetAtTime(Math.max(0,gain),now,.25);
+      },
       park(on){if(ctx){set('dawn',on?.21:0);set('wind',on?.074:0);}},
       engine(gain=1){
         if(!ctx||settings.muted)return;
@@ -8437,6 +8599,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   }
 
   const windU={uTime:{value:0},uWind:{value:1}};
+  const grassU={uTime:{value:0},uPlayerPos:{value:new THREE.Vector3(SPAWN.x,0,SPAWN.z)},uPetPos:{value:new THREE.Vector4(99999,0,99999,0)},uWinter:{value:0}};
   const foliageU={uSunDir:skyU.sunDir,uSunCol:skyU.sunCol,uSunVis:{value:1.0}};
   M.needle=new THREE.MeshLambertMaterial({map:needleTex,alphaTest:.335,side:THREE.DoubleSide});
   M.needle.onBeforeCompile=sh=>{
@@ -8563,6 +8726,40 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       sh.fragmentShader=sh.fragmentShader.replace("#include <lights_fragment_begin>",dryLighting);
     };
     mat.customProgramCacheKey=()=>signature+"-forestSpot";
+  }
+  for(const mat of [M.bush,M.berry]){
+    const prevSetup=mat.onBeforeCompile, prevSig=mat.customProgramCacheKey();
+    mat.onBeforeCompile=function(sh,r){
+      if(prevSetup) prevSetup.call(this,sh,r);
+      sh.uniforms.uTime=windU.uTime; sh.uniforms.uWind=windU.uWind;
+      sh.uniforms.uPlayerPos=grassU.uPlayerPos; sh.uniforms.uPetPos=grassU.uPetPos;
+      sh.vertexShader="uniform float uTime,uWind;uniform vec3 uPlayerPos;uniform vec4 uPetPos;\n"+sh.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
+        #ifdef USE_INSTANCING
+        float _bh=clamp(position.y,0.0,1.25);
+        float _bph=instanceMatrix[3].x*0.33+instanceMatrix[3].z*0.29;
+        float _bsw=_bh*0.045*uWind;
+        transformed.x+=sin(uTime*1.75+_bph+position.y*1.2)*_bsw;
+        transformed.z+=cos(uTime*1.45+_bph+position.x*1.1)*_bsw*0.8;
+        vec2 _bp=instanceMatrix[3].xz-uPlayerPos.xz;
+        float _bpl=length(_bp);
+        if(_bpl<1.85&&_bpl>0.01){
+          float _bk=(1.0-_bpl/1.85); _bk=_bk*_bk*_bh;
+          transformed.xz+=(_bp/_bpl)*_bk*0.36;
+          transformed.y-=_bk*0.14;
+          transformed.x+=sin(uTime*15.0+_bph)*_bk*0.035;
+        }
+        if(uPetPos.w>0.5){
+          vec2 _bw=instanceMatrix[3].xz-uPetPos.xz;
+          float _bwl=length(_bw);
+          if(_bwl<1.45&&_bwl>0.01){
+            float _bwk=(1.0-_bwl/1.45); _bwk=_bwk*_bwk*_bh;
+            transformed.xz+=(_bw/_bwl)*_bwk*0.26;
+            transformed.y-=_bwk*0.10;
+          }
+        }
+        #endif`);
+    };
+    mat.customProgramCacheKey=()=>prevSig+"-bushReact";
   }
   G.decidCanopy=sprayGeometry(8231,false,false);
   const distantPine=sprayGeometry(932,true,true), distantOak=sprayGeometry(850,false,true);
@@ -10594,6 +10791,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(dist(x,z,CITADEL.x,CITADEL.z)<CITADEL.r+5.5) return false;
     if(dist(x,z,CABIN.x,CABIN.z)<10.5) return false;
     if(dist(x,z,BUNKER.x,BUNKER.z)<7.0) return false;
+    if(dist(x,z,RUINS.x,RUINS.z)<11.5) return false;
+    if(dist(x,z,OLD_CAMP.x,OLD_CAMP.z)<8.5) return false;
+    if(dist(x,z,WATERFALL.x,WATERFALL.z)<8.5||dist(x,z,WATERFALL.backX,WATERFALL.backZ)<8.5) return false;
     if(heightAt(x,z)<0.7) return false;
     const gx0=Math.floor(x/COL_CELL), gz0=Math.floor(z/COL_CELL);
     for(let ox=-1;ox<=1;ox++) for(let oz=-1;oz<=1;oz++){
@@ -10884,8 +11084,42 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       fernMat.onBeforeCompile=sh=>{
         sh.uniforms.uTime=windU.uTime; sh.uniforms.uWind=windU.uWind;
         sh.uniforms.uSunDir=foliageU.uSunDir; sh.uniforms.uSunCol=foliageU.uSunCol; sh.uniforms.uSunVis=foliageU.uSunVis;
-        sh.uniforms.uFernReach=fernReach;sh.vertexShader="uniform float uTime,uWind,uFernReach;varying vec3 vFnW;\n"+sh.vertexShader.replace("#include <begin_vertex>",
-          "#include <begin_vertex>\nfloat _fsw=max(0.0,position.y)*0.12*uWind;\n#ifdef USE_INSTANCING\nfloat _fDist=distance(cameraPosition,instanceMatrix[3].xyz);transformed*=1.-smoothstep(.71*uFernReach,uFernReach,_fDist);_fsw*=1.-smoothstep(.71*uFernReach,uFernReach,_fDist);float _fph=instanceMatrix[3].x*0.37+instanceMatrix[3].z*0.31;\ntransformed.x+=sin(uTime*1.6+_fph)*_fsw;\ntransformed.z+=cos(uTime*1.35+_fph)*_fsw*0.7;\nvFnW=(modelMatrix*instanceMatrix*vec4(transformed,1.0)).xyz;\n#else\nvFnW=(modelMatrix*vec4(transformed,1.0)).xyz;\n#endif");
+        sh.uniforms.uFernReach=fernReach; sh.uniforms.uPlayerPos=grassU.uPlayerPos; sh.uniforms.uPetPos=grassU.uPetPos;
+        sh.vertexShader="uniform float uTime,uWind,uFernReach;uniform vec3 uPlayerPos;uniform vec4 uPetPos;varying vec3 vFnW;\n"+sh.vertexShader.replace("#include <begin_vertex>",`#include <begin_vertex>
+          float _fsw=max(0.0,position.y)*0.12*uWind;
+          #ifdef USE_INSTANCING
+          float _fDist=distance(cameraPosition,instanceMatrix[3].xyz);
+          float _fFade=1.-smoothstep(.71*uFernReach,uFernReach,_fDist);
+          transformed*=_fFade; _fsw*=_fFade;
+          float _fph=instanceMatrix[3].x*0.37+instanceMatrix[3].z*0.31;
+          transformed.x+=sin(uTime*1.6+_fph)*_fsw;
+          transformed.z+=cos(uTime*1.35+_fph)*_fsw*0.7;
+          float _fh=clamp(position.y,0.0,1.1)*_fFade;
+          float _fInv=1.0/max(0.04,dot(instanceMatrix[0].xz,instanceMatrix[0].xz));
+          vec2 _fp=instanceMatrix[3].xz-uPlayerPos.xz;
+          float _fpl=length(_fp);
+          if(_fpl<1.75&&_fpl>0.01){
+            float _fk=(1.0-_fpl/1.75); _fk=_fk*_fk*_fh;
+            vec2 _fw=(_fp/_fpl)*(_fk*0.48);
+            transformed.x+=dot(_fw,instanceMatrix[0].xz)*_fInv;
+            transformed.z+=dot(_fw,instanceMatrix[2].xz)*_fInv;
+            transformed.y-=_fk*0.18;
+          }
+          if(uPetPos.w>0.5){
+            vec2 _fwv=instanceMatrix[3].xz-uPetPos.xz;
+            float _fwl=length(_fwv);
+            if(_fwl<1.35&&_fwl>0.01){
+              float _fwk=(1.0-_fwl/1.35); _fwk=_fwk*_fwk*_fh;
+              vec2 _fww=(_fwv/_fwl)*(_fwk*0.34);
+              transformed.x+=dot(_fww,instanceMatrix[0].xz)*_fInv;
+              transformed.z+=dot(_fww,instanceMatrix[2].xz)*_fInv;
+              transformed.y-=_fwk*0.12;
+            }
+          }
+          vFnW=(modelMatrix*instanceMatrix*vec4(transformed,1.0)).xyz;
+          #else
+          vFnW=(modelMatrix*vec4(transformed,1.0)).xyz;
+          #endif`);
         sh.fragmentShader="uniform vec3 uSunDir,uSunCol;uniform float uSunVis;varying vec3 vFnW;\n"+sh.fragmentShader
           .replace("#include <normal_fragment_begin>","#include <normal_fragment_begin>\nnormal=normalize(vNormal);")
           .replace("#include <lights_fragment_end>","#include <lights_fragment_end>\nvec3 _fv=normalize(cameraPosition-vFnW);float _fSss=pow(max(0.0,dot(-_fv,normalize(uSunDir))),2.8)*uSunVis;\nreflectedLight.directDiffuse+=diffuseColor.rgb*uSunCol*_fSss*0.50;");
@@ -10894,7 +11128,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const rngFern=seededRandom(WORLD_SEED+252);
       for(let j=0;j<3200;j++){
         const x=rngFern()*820-410,z=rngFern()*820-410,y=heightAt(x,z);
-        if(y<.88||y>16||dist(x,z,CITADEL.x,CITADEL.z)<CITADEL.r+3||dist(x,z,CABIN.x,CABIN.z)<7||dist(x,z,TOWER.x,TOWER.z)<5||dist(x,z,BUNKER.x,BUNKER.z)<4)continue;
+        if(y<.88||y>16||dist(x,z,CITADEL.x,CITADEL.z)<CITADEL.r+3||dist(x,z,CABIN.x,CABIN.z)<7||dist(x,z,TOWER.x,TOWER.z)<5||dist(x,z,BUNKER.x,BUNKER.z)<4||dist(x,z,RUINS.x,RUINS.z)<10.5||dist(x,z,OLD_CAMP.x,OLD_CAMP.z)<7.8||dist(x,z,WATERFALL.x,WATERFALL.z)<6.5)continue;
         const count=rngFern()*3;
         for(let k=0;k<count;k++){
           const fx=x+rngFern()*2-1,fz=z+rngFern()*2-1;
@@ -10941,7 +11175,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
   }
   for(let i=0;i<42;i++){ const p=randomSpot(7.0); if(p) makeBush(p.x,p.z); }
-  const _inLandmark=(lx,lz)=>dist(lx,lz,CITADEL.x,CITADEL.z)<CITADEL.r+5.5||dist(lx,lz,CABIN.x,CABIN.z)<10.5||dist(lx,lz,BUNKER.x,BUNKER.z)<7.0;
+  const _inLandmark=(lx,lz)=>dist(lx,lz,CITADEL.x,CITADEL.z)<CITADEL.r+5.5||dist(lx,lz,CABIN.x,CABIN.z)<10.5||dist(lx,lz,BUNKER.x,BUNKER.z)<7.0||dist(lx,lz,RUINS.x,RUINS.z)<11.0||dist(lx,lz,OLD_CAMP.x,OLD_CAMP.z)<8.0||dist(lx,lz,WATERFALL.x,WATERFALL.z)<8.0;
   /* Bețe / crengi căzute din belșug în toate zonele împădurite (FOREST_GROVES) */
   for(const gr of FOREST_GROVES){
     let st=0, tries=0;
@@ -11943,7 +12177,245 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   const _flHits=[],_flRay=new THREE.Raycaster(), _flHitDist=4.5;
   let _flCurDim=1.0, _flRayTimer=0, _flLastNear=4.5;
 
-  /* ---- 6 Note de Jurnal (Lore colectabil în lume) ---- */
+  /* ---- Puncte de interes 3D: Cascadă/Izvor, Ruine Vechi și Tabără Abandonată ---- */
+  const wfU={uTime:{value:0},uWinter:{value:0}};
+  let ruinsRelayLed=null, campClothMesh=null, campLanternMat=null, campLanternLight=null, waterfallMist=null;
+  const _wfNotePos={x:WATERFALL.x, y:WATERFALL.y+1.1, z:WATERFALL.z};
+  const _ruinsNotePos={x:RUINS.x, y:heightAt(RUINS.x,RUINS.z)+1.15, z:RUINS.z};
+  const _campNotePos={x:OLD_CAMP.x, y:heightAt(OLD_CAMP.x,OLD_CAMP.z)+0.85, z:OLD_CAMP.z};
+  const landmarkGroups=[];
+  {
+    const lmRand=seededRandom(worldId+1337);
+    const mossStoneMat=new THREE.MeshStandardMaterial({color:0x6d7567,roughness:.94,metalness:.03});
+    const wetRockMat=new THREE.MeshStandardMaterial({color:0x4b534d,roughness:.52,metalness:.08});
+    const ruinStoneMat=new THREE.MeshStandardMaterial({color:0x86887f,roughness:.93,metalness:.04});
+    const canvasTentMat=new THREE.MeshStandardMaterial({color:0x6f7359,roughness:.92,metalness:0,side:THREE.DoubleSide});
+    const darkAshMat=new THREE.MeshStandardMaterial({color:0x23211f,roughness:.98,metalness:0});
+    const rustMat=new THREE.MeshStandardMaterial({color:0x6a4330,roughness:.84,metalness:.46});
+    const clothStripMat=new THREE.MeshStandardMaterial({color:0xc4693c,roughness:.88,side:THREE.DoubleSide});
+
+    /* 1) Cascadă / Izvor de munte care alimentează lacul */
+    const wfG=new THREE.Group();
+    wfG.position.set(WATERFALL.x, 0, WATERFALL.z);
+    wfG.rotation.y=WATERFALL.rot;
+    scene.add(wfG); landmarkGroups.push(wfG);
+    const wfWorld=(lx,ly,lz)=>{
+      const c=Math.cos(WATERFALL.rot), s=Math.sin(WATERFALL.rot);
+      return {x:WATERFALL.x+lx*c+lz*s, y:ly, z:WATERFALL.z-lx*s+lz*c};
+    };
+    const wfRocks=[
+      [0,2.8,-4.6, 3.6,3.4,2.8, 3.2],
+      [-3.1,2.2,-3.4, 2.5,2.7,2.4, 2.4],
+      [3.2,2.1,-3.2, 2.6,2.5,2.3, 2.4],
+      [-2.8,1.1,-1.2, 2.0,1.6,1.8, 1.8],
+      [2.9,1.0,-1.0, 2.1,1.5,1.8, 1.8],
+      [0,1.15,-2.3, 2.4,1.35,1.6, 1.9],
+      [-1.5,4.9,-5.2, 2.4,1.8,2.1, 2.0],
+      [1.6,4.7,-5.1, 2.3,1.7,2.0, 1.9],
+      [0,5.2,-5.8, 2.8,1.6,1.9, 2.2],
+      [-3.9,0.5,0.6, 1.6,0.95,1.4, 1.4],
+      [3.8,0.55,0.8, 1.7,1.0,1.5, 1.4]
+    ];
+    for(const [rx,ry,rz,sx,sy,sz,cr] of wfRocks){
+      const bm=mesh(new THREE.DodecahedronGeometry(1,1), ry<1.8?wetRockMat:mossStoneMat, wfG, false);
+      bm.position.set(rx,ry,rz); bm.scale.set(sx,sy,sz);
+      bm.rotation.set((lmRand()-.5)*.4, lmRand()*6.28, (lmRand()-.5)*.35);
+      const wp=wfWorld(rx,ry,rz);
+      addCollider(wp.x, wp.z, cr, ry+sy);
+    }
+    /* Piatra plată uscată pe mal pentru nota hidrologului */
+    const wfNoteRock=mesh(new THREE.CylinderGeometry(1.05,1.25,0.95,7), mossStoneMat, wfG, false);
+    wfNoteRock.position.set(4.1, 0.45, 2.3);
+    const wnW=wfWorld(4.1, 0.96, 2.3);
+    _wfNotePos.x=wnW.x; _wfNotePos.y=Math.max(heightAt(wnW.x,wnW.z)+0.55, 0.96); _wfNotePos.z=wnW.z;
+    addCollider(wnW.x, wnW.z, 1.15, 1.1);
+    /* Bazin superior + 3 trepte de perdea de apă animată cu shader */
+    const wfCurtainMat=new THREE.ShaderMaterial({
+      uniforms:{uTime:wfU.uTime, uWinter:wfU.uWinter},
+      transparent:true, depthWrite:false, side:THREE.DoubleSide,
+      vertexShader:`varying vec2 vUv;void main(){vUv=uv;vec3 p=position;p.z+=sin(uv.y*9.0-uTime*5.2+uv.x*5.0)*0.07*(1.0-uWinter*0.8);gl_Position=projectionMatrix*modelViewMatrix*vec4(p,1.0);}`,
+      fragmentShader:`uniform float uTime,uWinter;varying vec2 vUv;
+        float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+        void main(){
+          float spd=mix(2.6,0.35,uWinter);
+          float s1=sin(vUv.x*22.0+sin(vUv.y*8.0-uTime*spd*1.9)*1.3)*0.5+0.5;
+          float s2=sin(vUv.x*37.0-vUv.y*16.0+uTime*spd*3.8)*0.5+0.5;
+          float streak=smoothstep(0.32,0.88,s1*0.6+s2*0.4);
+          float topFoam=smoothstep(0.76,1.0,vUv.y)*0.7;
+          float botFoam=smoothstep(0.26,0.0,vUv.y)*0.85;
+          float edgeFade=smoothstep(0.0,0.16,vUv.x)*smoothstep(1.0,0.84,vUv.x);
+          vec3 waterCol=mix(vec3(0.24,0.62,0.74),vec3(0.88,0.96,0.99),clamp(streak*0.72+topFoam+botFoam,0.0,1.0));
+          vec3 iceCol=mix(vec3(0.68,0.84,0.94),vec3(0.92,0.97,1.0),streak*0.5+0.35);
+          vec3 col=mix(waterCol,iceCol,uWinter*0.82);
+          float alpha=edgeFade*clamp(0.56+streak*0.32+botFoam*0.35+uWinter*0.22,0.0,0.94);
+          gl_FragColor=vec4(col,alpha);
+        }`
+    });
+    const wfTopPool=mesh(new THREE.CircleGeometry(1.7,14), wfCurtainMat, wfG, false);
+    wfTopPool.rotation.x=-Math.PI/2; wfTopPool.position.set(0, 5.15, -4.35);
+    const wfSheet1=mesh(new THREE.PlaneGeometry(2.35, 3.15, 8, 12), wfCurtainMat, wfG, false);
+    wfSheet1.position.set(0, 3.65, -2.92); wfSheet1.rotation.x=-0.34;
+    const wfSheet2=mesh(new THREE.PlaneGeometry(2.75, 2.55, 8, 10), wfCurtainMat, wfG, false);
+    wfSheet2.position.set(0, 1.32, -1.05); wfSheet2.rotation.x=-0.42;
+    const wfSheetSide=mesh(new THREE.PlaneGeometry(1.05, 2.6, 5, 8), wfCurtainMat, wfG, false);
+    wfSheetSide.position.set(-1.35, 2.25, -2.1); wfSheetSide.rotation.set(-0.36, 0.24, 0.08);
+    /* Spumă animată la baza cascadei */
+    const wfFoamMat=new THREE.ShaderMaterial({
+      uniforms:{uTime:wfU.uTime, uWinter:wfU.uWinter},
+      transparent:true, depthWrite:false,
+      vertexShader:`varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+      fragmentShader:`uniform float uTime,uWinter;varying vec2 vUv;
+        void main(){
+          vec2 p=vUv*2.0-1.0; float r=length(p);
+          if(r>1.0)discard;
+          float ang=atan(p.y,p.x);
+          float ring=sin(r*14.0-uTime*4.2+sin(ang*5.0)*0.7)*0.5+0.5;
+          float core=smoothstep(0.98,0.18,r);
+          float a=core*(0.28+0.48*ring)*(1.0-uWinter*0.45);
+          gl_FragColor=vec4(mix(vec3(0.84,0.95,0.98),vec3(0.92,0.97,1.0),uWinter),a);
+        }`
+    });
+    const wfFoam=mesh(new THREE.CircleGeometry(2.65, 20), wfFoamMat, wfG, false);
+    wfFoam.rotation.x=-Math.PI/2; wfFoam.position.set(0, 0.06, 0.95);
+    /* Buștean căzut cu mușchi lângă malul izvorului */
+    const wfLog=mesh(new THREE.CylinderGeometry(.24,.30,3.8,7), M.trunk, wfG, false);
+    wfLog.position.set(-3.4, 0.35, 2.4); wfLog.rotation.set(0.08, 0.45, Math.PI/2-0.06);
+
+    /* 2) Ruine Vechi de Piatră + Releu Radio Antediluvian */
+    const rY=heightAt(RUINS.x, RUINS.z);
+    const rG=new THREE.Group();
+    rG.position.set(RUINS.x, rY, RUINS.z);
+    rG.rotation.y=RUINS.rot;
+    scene.add(rG); landmarkGroups.push(rG);
+    const rWorld=(lx,ly,lz)=>{
+      const c=Math.cos(RUINS.rot), s=Math.sin(RUINS.rot);
+      return {x:RUINS.x+lx*c+lz*s, y:rY+ly, z:RUINS.z-lx*s+lz*c};
+    };
+    /* Arcadă monumentală de piatră */
+    for(const side of [-1,1]){
+      const px=side*2.35;
+      mesh(new THREE.BoxGeometry(1.18,0.55,1.18), ruinStoneMat, rG, false).position.set(px,0.27,-3.6);
+      mesh(new THREE.BoxGeometry(0.94,3.4,0.94), ruinStoneMat, rG, false).position.set(px,2.2,-3.6);
+      mesh(new THREE.BoxGeometry(1.12,0.42,1.12), mossStoneMat, rG, false).position.set(px,4.05,-3.6);
+      const wp=rWorld(px,0,-3.6);
+      addCollider(wp.x, wp.z, 0.78, 4.4);
+    }
+    mesh(new THREE.BoxGeometry(6.1,0.72,1.12), ruinStoneMat, rG, false).position.set(0,4.55,-3.6);
+    mesh(new THREE.BoxGeometry(1.4,0.52,1.24), mossStoneMat, rG, false).position.set(0,4.78,-3.6);
+    /* Ziduri parțial prăbușite cu coliziune orientată */
+    const rWalls=[
+      [-5.4, 1.05, -1.2, 0.85, 2.1, 4.8],
+      [5.4, 0.9, -0.8, 0.85, 1.8, 4.2],
+      [-3.8, 0.7, 4.2, 3.6, 1.4, 0.85],
+      [3.9, 0.65, 4.2, 3.2, 1.3, 0.85]
+    ];
+    for(const [wx,wy,wz,sx,sy,sz] of rWalls){
+      mesh(new THREE.BoxGeometry(sx,sy,sz), ruinStoneMat, rG, false).position.set(wx,wy,wz);
+      const cap=mesh(new THREE.BoxGeometry(sx*.92,0.24,sz*.92), mossStoneMat, rG, false);
+      cap.position.set(wx,wy+sy*.5+0.08,wz);
+      addBoxCollider(RUINS.x, RUINS.z, RUINS.rot, wx, wz, sx*.5+0.12, sz*.5+0.12, "solid", sy+0.4);
+    }
+    /* Coloană căzută + blocuri prăbușite */
+    const fallenCol=mesh(new THREE.CylinderGeometry(0.42,0.46,4.2,10), ruinStoneMat, rG, false);
+    fallenCol.position.set(-2.5, 0.36, 1.6); fallenCol.rotation.set(0.05, 0.58, Math.PI/2);
+    const fcW=rWorld(-2.5,0,1.6); addCollider(fcW.x, fcW.z, 0.9, 0.9);
+    for(let k=0;k<6;k++){
+      const bx=(lmRand()-.5)*9.5, bz=(lmRand()-.5)*8.5;
+      if(Math.hypot(bx,bz)<2.4) continue;
+      const bk=mesh(new THREE.BoxGeometry(.65+lmRand()*.6,.35+lmRand()*.4,.55+lmRand()*.5), k%2?mossStoneMat:ruinStoneMat, rG, false);
+      bk.position.set(bx, 0.22, bz); bk.rotation.y=lmRand()*3.14;
+    }
+    /* Soclu central pentru nota 8 + vatră stinsă */
+    mesh(new THREE.BoxGeometry(1.5,0.28,1.5), mossStoneMat, rG, false).position.set(0,0.14,0);
+    mesh(new THREE.BoxGeometry(0.92,0.88,0.92), ruinStoneMat, rG, false).position.set(0,0.68,0);
+    addCollider(RUINS.x, RUINS.z, 0.85, 1.2);
+    _ruinsNotePos.x=RUINS.x; _ruinsNotePos.y=rY+1.16; _ruinsNotePos.z=RUINS.z;
+    /* Pilon releu radio vechi rupt (leagă vizual ruinele de cele 3 stații radio și Turnul de Veghe) */
+    const mastPole=mesh(new THREE.CylinderGeometry(0.055,0.085,4.9,7), rustMat, rG, false);
+    mastPole.position.set(4.55, 2.3, -2.55); mastPole.rotation.set(0.14, 0, -0.22);
+    const mastCross=mesh(new THREE.BoxGeometry(1.45,0.07,0.07), rustMat, rG, false);
+    mastCross.position.set(4.95, 4.15, -2.25); mastCross.rotation.set(0.14, 0.2, -0.22);
+    const relayBox=mesh(new THREE.BoxGeometry(0.56,0.68,0.34), M.iron, rG, false);
+    relayBox.position.set(4.65, 1.05, -2.85);
+    ruinsRelayLed=mesh(new THREE.SphereGeometry(0.075,8,6), new THREE.MeshBasicMaterial({color:0xff7722,toneMapped:false}), rG, false);
+    ruinsRelayLed.position.set(4.65, 1.22, -2.65);
+
+    /* 3) Tabără Abandonată pe Malul Lacului (îmbogățește locația notei 5) */
+    const cY=heightAt(OLD_CAMP.x, OLD_CAMP.z);
+    const cG=new THREE.Group();
+    cG.position.set(OLD_CAMP.x, cY, OLD_CAMP.z);
+    cG.rotation.y=OLD_CAMP.rot;
+    scene.add(cG); landmarkGroups.push(cG);
+    const cWorld=(lx,ly,lz)=>{
+      const c=Math.cos(OLD_CAMP.rot), s=Math.sin(OLD_CAMP.rot);
+      return {x:OLD_CAMP.x+lx*c+lz*s, y:cY+ly, z:OLD_CAMP.z-lx*s+lz*c};
+    };
+    /* Cort A-frame parțial prăbușit */
+    const tentG=new THREE.Group(); tentG.position.set(-2.35, 0, -1.6); tentG.rotation.set(0.04, 0.34, -0.14); cG.add(tentG);
+    const tentL=mesh(new THREE.PlaneGeometry(2.55, 1.95), canvasTentMat, tentG, false);
+    tentL.position.set(-0.66, 0.72, 0); tentL.rotation.set(0, Math.PI/2, 0); tentL.rotation.order="YXZ"; tentL.rotation.x=-0.56;
+    const tentR=mesh(new THREE.PlaneGeometry(2.55, 1.95), canvasTentMat, tentG, false);
+    tentR.position.set(0.66, 0.72, 0); tentR.rotation.set(0, Math.PI/2, 0); tentR.rotation.order="YXZ"; tentR.rotation.x=0.56;
+    const tentBack=mesh(new THREE.ConeGeometry(1.15, 1.48, 3), canvasTentMat, tentG, false);
+    tentBack.position.set(0, 0.72, -1.18); tentBack.scale.set(1.05,1,0.12);
+    mesh(new THREE.CylinderGeometry(0.045,0.055,2.75,6), M.wood, tentG, false).rotation.x=Math.PI/2;
+    tentG.children[tentG.children.length-1].position.set(0,1.44,0);
+    for(const zEnd of [-1.26,1.26]){
+      const p=mesh(new THREE.CylinderGeometry(0.045,0.05,1.52,6), M.wood, tentG, false);
+      p.position.set(0, 0.76, zEnd);
+    }
+    const tentW=cWorld(-2.35, 0, -1.6);
+    addBoxCollider(tentW.x, tentW.z, OLD_CAMP.rot+0.34, 0, 0, 1.15, 1.35, "solid", 1.6);
+    /* Vatră stinsă de piatră + cenușă + bușteni carbonizați */
+    mesh(new THREE.CircleGeometry(0.82, 12), darkAshMat, cG, false).rotation.x=-Math.PI/2;
+    cG.children[cG.children.length-1].position.set(0.2, 0.04, 0.35);
+    for(let k=0;k<9;k++){
+      const a=k*(Math.PI*2/9);
+      const st=mesh(new THREE.DodecahedronGeometry(0.22,0), M.stone, cG, false);
+      st.position.set(0.2+Math.cos(a)*0.86, 0.12, 0.35+Math.sin(a)*0.86); st.scale.set(1.1,0.72,1.0);
+    }
+    for(const ang of [0.3, -0.75, 1.25]){
+      const cl=mesh(new THREE.CylinderGeometry(0.06,0.075,1.05,6), darkAshMat, cG, false);
+      cl.position.set(0.2, 0.12, 0.35); cl.rotation.set(Math.PI/2-0.12, ang, 0);
+    }
+    /* Felinar răsturnat cu licărire slabă pe moarte */
+    const lanG=new THREE.Group(); lanG.position.set(1.38, 0.12, 0.85); lanG.rotation.set(0.1, 0.7, Math.PI/2-0.12); cG.add(lanG);
+    mesh(new THREE.CylinderGeometry(0.11,0.13,0.08,8), rustMat, lanG, false).position.y=-0.12;
+    mesh(new THREE.CylinderGeometry(0.10,0.11,0.07,8), rustMat, lanG, false).position.y=0.14;
+    campLanternMat=new THREE.MeshBasicMaterial({color:0xffb24c,transparent:true,opacity:0.45,toneMapped:false});
+    mesh(new THREE.CylinderGeometry(0.08,0.08,0.20,8), campLanternMat, lanG, false);
+    const lanW=cWorld(1.38, 0.35, 0.85);
+    campLanternLight=new THREE.PointLight(0xff9b3a, 0, 8.5, 1.8);
+    campLanternLight.position.set(lanW.x, lanW.y, lanW.z); scene.add(campLanternLight);
+    /* Lăzi de provizii vechi (suport pentru nota 5) */
+    const cr1=mesh(new THREE.BoxGeometry(0.92,0.68,0.72), M.crate, cG, false);
+    cr1.position.set(2.15, 0.34, -0.95); cr1.rotation.y=-0.22;
+    const cr2=mesh(new THREE.BoxGeometry(0.66,0.52,0.64), M.wood, cG, false);
+    cr2.position.set(2.85, 0.26, -0.42); cr2.rotation.y=0.41;
+    const cr1W=cWorld(2.15, 0.71, -0.95);
+    addCollider(cr1W.x, cr1W.z, 0.72, 0.85);
+    _campNotePos.x=cr1W.x; _campNotePos.y=cr1W.y; _campNotePos.z=cr1W.z;
+    /* Suport vechi de uscat pește + cârpă care flutură în vânt */
+    for(const sx of [-0.75, 0.75]){
+      const leg=mesh(new THREE.CylinderGeometry(0.045,0.055,1.65,6), M.wood, cG, false);
+      leg.position.set(sx+1.8, 0.8, 2.55); leg.rotation.z=sx<0?0.12:-0.16;
+    }
+    const bar=mesh(new THREE.CylinderGeometry(0.04,0.045,1.95,6), M.wood, cG, false);
+    bar.position.set(1.8, 1.52, 2.55); bar.rotation.set(0,0,Math.PI/2+0.07);
+    const clothGeo=new THREE.PlaneGeometry(0.32, 0.82, 2, 5);
+    clothGeo.translate(0, -0.41, 0);
+    campClothMesh=mesh(clothGeo, clothStripMat, cG, false);
+    campClothMesh.position.set(1.38, 1.50, 2.55);
+    /* Indicator de lemn spre Turnul de Veghe */
+    const signPost=mesh(new THREE.CylinderGeometry(0.055,0.068,1.95,6), M.wood, cG, false);
+    signPost.position.set(-1.75, 0.94, 2.35); signPost.rotation.z=0.06;
+    const signW=cWorld(-1.75, 0, 2.35);
+    const dirToTower=Math.atan2(TOWER.x-signW.x, TOWER.z-signW.z)-OLD_CAMP.rot;
+    const signBoard=mesh(new THREE.BoxGeometry(0.10,0.24,0.92), M.crate, cG, false);
+    signBoard.position.set(-1.75, 1.62, 2.35); signBoard.rotation.y=dirToTower;
+  }
+
+  /* ---- 8 Note de Jurnal (Lore colectabil în lume) ---- */
   const LORE_DEFS=[
     { id:"note1", title:"1. Emergency Note — Crash Camp",
       pos:()=>({ x:SPAWN.x, z:SPAWN.z-5.2, y:heightAt(SPAWN.x,SPAWN.z-5.2)+.22 }),
@@ -11958,11 +12430,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       pos:()=>({ x:BUNKER.x+1.55, z:BUNKER.z-3.1, y:bunkerFloorY+0.16 }),
       text:"The Citadel Chieftain is tough head-on. Below half health he enters a Rage and slams the ground with a shockwave — jump or dodge! Fire and poison arrows shred his resilience." },
     { id:"note5", title:"5. Abandoned Lakeshore Camp",
-      pos:()=>{ const lk=LAKES[1]||LAKES[0]; const nx=lk.x+lk.r+6, nz=lk.z+4; return { x:nx, z:nz, y:heightAt(nx,nz)+.18 }; },
+      pos:()=>({ x:_campNotePos.x, z:_campNotePos.z, y:_campNotePos.y }),
       text:"Wolves can be tamed by feeding them fresh meat when they approach. A trained wolf becomes your best scout — able to sniff out hidden crates and predators through the fog." },
     { id:"note6", title:"6. Chieftain's Decree — The Citadel",
       pos:()=>{ const ga=Math.atan2(SPAWN.x-CITADEL.x,SPAWN.z-CITADEL.z), dx=Math.sin(ga), dz=Math.cos(ga), px=-Math.cos(ga), pz=Math.sin(ga); const nx=CITADEL.x+dx*5.2-px*5.8, nz=CITADEL.z+dz*5.2-pz*5.8; return { x:nx, z:nz, y:heightAt(nx,nz)+.22 }; },
-      text:"No one leaves the valley. The radio part on the altar belongs to the tribe. Tower archers shoot on sight — anyone entering the citadel without armor and a parry will not walk out." }
+      text:"No one leaves the valley. The radio part on the altar belongs to the tribe. Tower archers shoot on sight — anyone entering the citadel without armor and a parry will not walk out." },
+    { id:"note7", title:"7. Hydrologist's Note — Mountain Spring",
+      pos:()=>({ x:_wfNotePos.x, z:_wfNotePos.z, y:_wfNotePos.y }),
+      text:`The spring cascade feeding Lake ${WATERFALL.lakeIdx} stays clear all summer, though winter frost slows it to a trickle. Watch the canopy above the groves — startled flocks often warn you before a predator or raid reaches the ridge.` },
+    { id:"note8", title:"8. Survey Log — Ancient Relay Ruins",
+      pos:()=>({ x:_ruinsNotePos.x, z:_ruinsNotePos.z, y:_ruinsNotePos.y }),
+      text:"Before the Watchtower was built, our first relay mast stood among these stone arches. When the mast snapped, we hauled the spare radio circuits toward the Tower, the Bunker, and the valley trails. At night, keep your flashlight ready — eyes watch from the treeline, though owls and forest creatures scatter as soon as the beam hits them." }
   ];
   const lorePickups=[];
   LORE_DEFS.forEach(def=>{
@@ -11974,6 +12452,302 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     gl.position.y=.56;
     lorePickups.push({ id:def.id, def, g, glint:gl, x:p.x, y:p.y, z:p.z });
   });
+
+  /* ---- Faună ambientală: Stoluri de păsări (soaring + zbor speriat din coroane) ---- */
+  const birdSys=(()=>{
+    const N=24, SOAR_N=5;
+    const P=[], W=[], I=[];
+    const tri=(a,b,c,wa,wb,wc)=>{ const o=P.length/3; P.push(...a,...b,...c); W.push(wa,wb,wc); I.push(o,o+1,o+2); };
+    /* Corp + coadă + aripi (W = 1 pe vârfurile aripilor pentru bătaie pe GPU) */
+    tri([0,0.03,0.34],[0.07,0,-0.06],[-0.07,0,-0.06], 0,0,0);
+    tri([0.06,0,-0.06],[-0.06,0,-0.06],[0,0.02,-0.36], 0,0,0);
+    tri([0.05,0.01,0.10],[0.54,0.05,-0.08],[0.05,0,-0.12], 0,1,0);
+    tri([-0.05,0.01,0.10],[-0.05,0,-0.12],[-0.54,0.05,-0.08], 0,0,1);
+    const bGeo=new THREE.BufferGeometry();
+    bGeo.setAttribute("position",new THREE.Float32BufferAttribute(P,3));
+    bGeo.setAttribute("aWing",new THREE.Float32BufferAttribute(W,1));
+    bGeo.setIndex(I); bGeo.computeVertexNormals();
+    const phases=new Float32Array(N);
+    for(let i=0;i<N;i++) phases[i]=i*1.73;
+    bGeo.setAttribute("aPhase",new THREE.InstancedBufferAttribute(phases,1));
+    const bU={uTime:{value:0}};
+    const bMat=new THREE.MeshLambertMaterial({color:0x2b2926,side:THREE.DoubleSide});
+    bMat.onBeforeCompile=sh=>{
+      sh.uniforms.uTime=bU.uTime;
+      sh.vertexShader="attribute float aWing;attribute float aPhase;uniform float uTime;\n"+sh.vertexShader.replace("#include <begin_vertex>",
+        "#include <begin_vertex>\nfloat _fl=sin(uTime*12.5+aPhase);\ntransformed.y+=aWing*_fl*0.24;\ntransformed.x*=1.0-aWing*abs(_fl)*0.12;");
+    };
+    const inst=new THREE.InstancedMesh(bGeo, bMat, N);
+    inst.frustumCulled=false; inst.castShadow=false; inst.receiveShadow=false;
+    scene.add(inst);
+    const dmB=new THREE.Object3D();
+    const birds=[];
+    for(let i=0;i<N;i++){
+      const soar=i<SOAR_N;
+      birds.push({
+        soar, active:soar,
+        cx:SPAWN.x+(i-2)*65, cz:SPAWN.z+((i%3)-1)*55,
+        ang:i*1.28, rad:42+i*18, alt:27+i*4.2, spd:0.14+(i%3)*0.035,
+        x:0, y:-99, z:0, vx:0, vy:0, vz:0, life:0, maxLife:1, sc:soar?1.15:0.78+((i%4)*0.09)
+      });
+      dmB.position.set(0,-99,0); dmB.scale.setScalar(0); dmB.updateMatrix(); inst.setMatrixAt(i,dmB.matrix);
+    }
+    inst.instanceMatrix.needsUpdate=true;
+    let startleCd=0, groveCd=8, lastDaylight=1;
+    function startle(ox,oz,strength=1){
+      if(S.inBunker||S.rain>0.65||startleCd>0||lastDaylight<0.22) return;
+      /* Alege o coroană de copac din apropiere ca punct de lansare */
+      let tx=ox+(Math.random()-.5)*16, tz=oz+(Math.random()-.5)*16, ty=heightAt(tx,tz)+7.5;
+      let found=false;
+      for(const r of nearby(ox,oz)){
+        if(r.type==="tree"&&r.left>0){
+          const d=dist(ox,oz,r.x,r.z);
+          if(d>4.5&&d<34){ tx=r.x; tz=r.z; ty=heightAt(tx,tz)+6.8*r.scale; found=true; break; }
+        }
+      }
+      if(!found && forestDensityAt(ox,oz)<0.22) return;
+      startleCd=strength>1.1?4.5:14;
+      const baseYaw=Math.atan2(tx-S.px, tz-S.pz)+(Math.random()-.5)*0.9;
+      let launched=0;
+      const want=Math.min(7, 4+Math.floor(Math.random()*3*strength));
+      for(let i=SOAR_N;i<N&&launched<want;i++){
+        const b=birds[i]; if(b.active) continue;
+        b.active=true; b.life=0; b.maxLife=7.5+Math.random()*3.5;
+        const spread=(launched-(want-1)*0.5)*1.15;
+        b.x=tx+Math.cos(baseYaw)*spread+(Math.random()-.5)*1.8;
+        b.y=ty+(Math.random()-.5)*2.0;
+        b.z=tz-Math.sin(baseYaw)*spread+(Math.random()-.5)*1.8;
+        const dirA=baseYaw+(Math.random()-.5)*0.45;
+        const spd=11.5+Math.random()*4.2;
+        b.vx=Math.sin(dirA)*spd; b.vy=3.8+Math.random()*2.4; b.vz=Math.cos(dirA)*spd;
+        launched++;
+      }
+      if(launched>0) Aud.flock({x:tx, y:ty, z:tz});
+    }
+    window._startleBirds=startle;
+    return {
+      startle,
+      update(dt,sec,nightK){
+        bU.uTime.value=sec;
+        lastDaylight=nightK;
+        if(startleCd>0) startleCd-=dt;
+        if(groveCd>0) groveCd-=dt;
+        const dayVis=!S.inBunker && nightK>0.25 && S.rain<0.65;
+        if(dayVis && groveCd<=0 && forestDensityAt(S.px,S.pz)>0.32){
+          const spd=Math.hypot(keys.KeyW||keys.KeyS?1:0, keys.KeyA||keys.KeyD?1:0);
+          if((spd>0||joy.mag>0.25) && !S.crouch){
+            startle(S.px-Math.sin(S.yaw)*10, S.pz-Math.cos(S.yaw)*10, 0.9);
+            groveCd=22+Math.random()*16;
+          }
+        }
+        let any=false;
+        for(let i=0;i<N;i++){
+          const b=birds[i];
+          if(b.soar){
+            if(!dayVis){ dmB.scale.setScalar(0); dmB.position.set(0,-99,0); dmB.updateMatrix(); inst.setMatrixAt(i,dmB.matrix); continue; }
+            b.ang+=b.spd*dt;
+            const targetCx=S.px*0.35+b.cx*0.65, targetCz=S.pz*0.35+b.cz*0.65;
+            const nx=targetCx+Math.cos(b.ang)*b.rad, nz=targetCz+Math.sin(b.ang)*b.rad;
+            const ny=Math.max(heightAt(nx,nz)+16, b.alt+Math.sin(sec*0.45+i)*2.5);
+            const dx=-Math.sin(b.ang), dz=Math.cos(b.ang);
+            dmB.position.set(nx,ny,nz);
+            dmB.rotation.set(0, Math.atan2(dx,dz), 0.18);
+            dmB.scale.setScalar(b.sc);
+            dmB.updateMatrix(); inst.setMatrixAt(i,dmB.matrix); any=true;
+          } else if(b.active){
+            b.life+=dt;
+            if(b.life>=b.maxLife||S.inBunker){ b.active=false; dmB.scale.setScalar(0); dmB.position.set(0,-99,0); dmB.updateMatrix(); inst.setMatrixAt(i,dmB.matrix); continue; }
+            b.vy=Math.max(0.4, b.vy-dt*1.15);
+            b.x+=b.vx*dt; b.y+=b.vy*dt; b.z+=b.vz*dt;
+            const fade=Math.min(1, b.life*3.5)*Math.min(1, (b.maxLife-b.life)*1.1);
+            dmB.position.set(b.x,b.y,b.z);
+            dmB.rotation.set(-Math.atan2(b.vy, Math.hypot(b.vx,b.vz))*0.65, Math.atan2(b.vx,b.vz), Math.sin(sec*5+i)*0.22);
+            dmB.scale.setScalar(b.sc*fade);
+            dmB.updateMatrix(); inst.setMatrixAt(i,dmB.matrix); any=true;
+          }
+        }
+        inst.visible=any||dayVis;
+        inst.instanceMatrix.needsUpdate=true;
+      }
+    };
+  })();
+
+  /* ---- Ochi nocturni în pădure și bufnițe pe crengi (reacționează la apropiere și lanternă) ---- */
+  const nightEyesSys=(()=>{
+    const COUNT=6, OWLS=3;
+    const eyeGeo=new THREE.SphereGeometry(0.055,6,5);
+    const owlBodyMat=new THREE.MeshLambertMaterial({color:0x1c1917});
+    const watchers=[];
+    for(let i=0;i<COUNT;i++){
+      const isOwl=i<OWLS;
+      const g=new THREE.Group(); g.visible=false; scene.add(g);
+      const eyeMat=new THREE.MeshBasicMaterial({color:isOwl?0xffbe42:0xd8ff66, fog:false, toneMapped:false});
+      const sep=isOwl?0.095:0.115;
+      const eL=mesh(eyeGeo, eyeMat, g, false); eL.position.set(-sep, 0, 0.14);
+      const eR=mesh(eyeGeo, eyeMat, g, false); eR.position.set(sep, 0, 0.14);
+      let wingL=null, wingR=null;
+      if(isOwl){
+        const body=mesh(new THREE.SphereGeometry(0.24,7,6), owlBodyMat, g, false);
+        body.scale.set(0.82,1.25,0.78); body.position.set(0,-0.22,0);
+        const head=mesh(new THREE.SphereGeometry(0.17,7,6), owlBodyMat, g, false);
+        head.position.set(0,0.03,0);
+        for(const s of [-1,1]){
+          const tuft=mesh(new THREE.ConeGeometry(0.045,0.12,4), owlBodyMat, g, false);
+          tuft.position.set(s*0.10,0.18,0.02); tuft.rotation.z=-s*0.25;
+        }
+        wingL=mesh(new THREE.BoxGeometry(0.46,0.04,0.24), owlBodyMat, g, false);
+        wingL.position.set(-0.24,-0.16,-0.02);
+        wingR=mesh(new THREE.BoxGeometry(0.46,0.04,0.24), owlBodyMat, g, false);
+        wingR.position.set(0.24,-0.16,-0.02);
+      }
+      watchers.push({
+        isOwl, g, eL, eR, eyeMat, wingL, wingR,
+        state:"idle", timer:2+i*1.9, blinkT:1.5+i*1.3, hootT:8+i*7,
+        x:0, y:0, z:0, vx:0, vy:0, vz:0, fleeT:0
+      });
+    }
+    const _dir=new THREE.Vector3(), _toW=new THREE.Vector3();
+    function trySpawn(w){
+      const baseA=S.yaw+Math.PI+(Math.random()-.5)*2.1;
+      const d=18+Math.random()*22;
+      const cx=S.px+Math.sin(baseA)*d, cz=S.pz+Math.cos(baseA)*d;
+      if(Math.hypot(cx,cz)>RADIUS-22||nearAnyLake(cx,cz,3.5)) return false;
+      if(w.isOwl){
+        for(const r of nearby(cx,cz)){
+          if(r.type==="tree"&&r.left>0){
+            const td=dist(S.px,S.pz,r.x,r.z);
+            if(td>16&&td<42){
+              w.x=r.x; w.z=r.z; w.y=heightAt(r.x,r.z)+4.6+Math.random()*2.4;
+              w.state="active"; w.timer=24+Math.random()*22; w.fleeT=0;
+              w.g.position.set(w.x,w.y,w.z); w.g.visible=true;
+              if(w.wingL){ w.wingL.rotation.z=0.55; w.wingR.rotation.z=-0.55; }
+              return true;
+            }
+          }
+        }
+        return false;
+      } else {
+        if(forestDensityAt(cx,cz)<0.18) return false;
+        const gy=heightAt(cx,cz);
+        if(gy<0.65||gy>22) return false;
+        w.x=cx; w.z=cz; w.y=gy+0.68+Math.random()*0.55;
+        w.state="active"; w.timer=18+Math.random()*18; w.fleeT=0;
+        w.g.position.set(w.x,w.y,w.z); w.g.visible=true;
+        return true;
+      }
+    }
+    return {
+      update(dt,sec,nightK){
+        const isNight=!S.inBunker && nightK<0.32 && !S.blood;
+        const flOn=!!(S.flashlight&&S.flashOn);
+        if(flOn) camera.getWorldDirection(_dir).normalize();
+        for(const w of watchers){
+          if(!isNight){
+            if(w.g.visible){ w.g.visible=false; w.state="idle"; w.timer=3+Math.random()*5; }
+            continue;
+          }
+          if(w.state==="idle"){
+            w.timer-=dt;
+            if(w.timer<=0){ if(!trySpawn(w)) w.timer=3.5+Math.random()*4; }
+            continue;
+          }
+          if(w.state==="flee"){
+            w.fleeT+=dt;
+            if(w.isOwl){
+              w.x+=w.vx*dt; w.y+=w.vy*dt; w.z+=w.vz*dt;
+              w.g.position.set(w.x,w.y,w.z);
+              w.g.rotation.y=Math.atan2(w.vx,w.vz);
+              const fl=Math.sin(sec*15)*0.68;
+              if(w.wingL){ w.wingL.rotation.z=fl; w.wingR.rotation.z=-fl; }
+              if(w.fleeT>3.2){ w.g.visible=false; w.state="idle"; w.timer=14+Math.random()*16; }
+            } else {
+              w.y-=dt*0.95; w.g.position.y=w.y;
+              const s=Math.max(0.01, 1-w.fleeT*2.4);
+              w.eL.scale.setScalar(s); w.eR.scale.setScalar(s);
+              if(w.fleeT>0.42){ w.g.visible=false; w.state="idle"; w.timer=12+Math.random()*14; }
+            }
+            continue;
+          }
+          /* Active: privește jucătorul, clipește, se sperie la apropiere sau lanternă */
+          w.timer-=dt;
+          const d=Math.hypot(w.x-S.px, w.z-S.pz);
+          if(w.timer<=0||d>54){ w.g.visible=false; w.state="idle"; w.timer=6+Math.random()*8; continue; }
+          w.g.rotation.y=Math.atan2(S.px-w.x, S.pz-w.z);
+          w.blinkT-=dt;
+          if(w.blinkT<=0) w.blinkT=2.6+Math.random()*4.2;
+          const blinkScale=(w.blinkT<0.13)?0.10:1.0;
+          w.eL.scale.set(1, blinkScale, 1); w.eR.scale.set(1, blinkScale, 1);
+          if(w.isOwl){
+            w.hootT-=dt;
+            if(w.hootT<=0&&d>15&&d<44){ Aud.owl({x:w.x,y:w.y,z:w.z}); w.hootT=18+Math.random()*24; }
+          }
+          let litByFlash=false;
+          if(flOn && d<38){
+            _toW.set(w.x-camera.position.x, w.y-camera.position.y, w.z-camera.position.z).normalize();
+            if(_toW.dot(_dir)>0.915) litByFlash=true;
+          }
+          if(d<12.5 || litByFlash){
+            w.state="flee"; w.fleeT=0;
+            if(w.isOwl){
+              const awayA=Math.atan2(w.x-S.px, w.z-S.pz)+(Math.random()-.5)*0.8;
+              w.vx=Math.sin(awayA)*10.5; w.vy=2.6; w.vz=Math.cos(awayA)*10.5;
+              Aud.flock({x:w.x,y:w.y,z:w.z});
+            }
+          }
+        }
+      }
+    };
+  })();
+
+  /* ---- Update central pentru Lumea Vie (cascadă, ruine, tabără, stoluri, ochi nocturni) ---- */
+  let _wfRippleT=0;
+  function updateLivingWorld(dt,sec,nightK){
+    wfU.uTime.value=sec;
+    wfU.uWinter.value=winterMix;
+    const cp=camera.position;
+    const dWf=dist(cp.x,cp.z,WATERFALL.plungeX,WATERFALL.plungeZ);
+    if(!S.inBunker && dWf<75){
+      const wfGain=Math.pow(1-clamp(dWf/75,0,1),1.55)*(S.winter?0.09:0.24);
+      Aud.waterfall(wfGain, {x:WATERFALL.plungeX, y:1.8, z:WATERFALL.plungeZ});
+      if(dWf<52 && !S.winter){
+        if(waterfallMist && Math.random()<dt*11){
+          waterfallMist.spawn(
+            WATERFALL.plungeX+(Math.random()-.5)*2.4,
+            0.25+Math.random()*0.65,
+            WATERFALL.plungeZ+(Math.random()-.5)*2.4,
+            (Math.random()-.5)*0.45, 0.72+Math.random()*0.55, (Math.random()-.5)*0.45,
+            1.6+Math.random()*1.2
+          );
+        }
+        _wfRippleT-=dt;
+        if(_wfRippleT<=0){
+          spawnWaterRipple(WATERFALL.plungeX+(Math.random()-.5)*1.1, WATERFALL.plungeZ+(Math.random()-.5)*1.1, 0.74);
+          _wfRippleT=0.65+Math.random()*0.45;
+        }
+      }
+    } else {
+      Aud.waterfall(0, null);
+    }
+    if(waterfallMist) waterfallMist.update(dt);
+    if(ruinsRelayLed){
+      const pulse=Math.sin(sec*2.4)>0.62;
+      ruinsRelayLed.material.color.setHex(pulse?0xff7a24:0x2b1206);
+    }
+    if(campClothMesh){
+      const wPow=windU.uWind.value;
+      campClothMesh.rotation.z=Math.sin(sec*3.1)*0.22*wPow+0.08*wPow;
+      campClothMesh.rotation.x=Math.cos(sec*2.4)*0.12*wPow;
+    }
+    if(campLanternMat && campLanternLight){
+      const dCamp=dist(cp.x,cp.z,OLD_CAMP.x,OLD_CAMP.z);
+      const flick=0.35+0.65*(0.5+0.5*Math.sin(sec*9.7+Math.sin(sec*3.3)*2.1));
+      const nightGlow=clamp(1-nightK*1.2, 0.15, 1.0);
+      campLanternMat.opacity=0.22+0.42*flick*nightGlow;
+      campLanternLight.intensity=(!S.inBunker&&dCamp<24)?(0.45*flick*nightGlow):0;
+    }
+    birdSys.update(dt,sec,nightK);
+    nightEyesSys.update(dt,sec,nightK);
+  }
 
   /* ---- Elicopter de salvare (model 3D extern AW101 Merlin + fallback procedural) ---- */
   const heli=new THREE.Group(); heli.visible=false; scene.add(heli);
@@ -11995,7 +12769,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   /* ---- Iarbă realistă Nano Banana 3 (smocuri RGBA alpha-cutout + vânt + îndoire interactivă la trecerea jucătorului) ---- */
   const SG_GRID=lowMobile?54:(isFlagshipMobile?72:84), SG_STEP=.885, SGN=SG_GRID*SG_GRID;
   let cullGround,addGroundBatch;
-  const grassU={uTime:{value:0},uPlayerPos:{value:new THREE.Vector3(SPAWN.x,0,SPAWN.z)},uWinter:{value:0}};
   {
   const _cTmp=new THREE.Color();
     const pickCells=new Set();
@@ -12024,8 +12797,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     sgGeo.setIndex(sgI);
     const shortGrassMat=new THREE.MeshLambertMaterial({color:0xffffff,side:THREE.DoubleSide});
     shortGrassMat.onBeforeCompile=sh=>{
-      sh.uniforms.uTime=grassU.uTime; sh.uniforms.uPlayerPos=grassU.uPlayerPos; sh.uniforms.uWinter=grassU.uWinter;
-      sh.vertexShader="attribute float aReach;attribute float aBladeY;varying float vBladeY;uniform float uTime,uWinter;uniform vec3 uPlayerPos;\n"+sh.vertexShader.replace("#include <begin_vertex>",
+      sh.uniforms.uTime=grassU.uTime; sh.uniforms.uPlayerPos=grassU.uPlayerPos; sh.uniforms.uPetPos=grassU.uPetPos; sh.uniforms.uWinter=grassU.uWinter;
+      sh.vertexShader="attribute float aReach;attribute float aBladeY;varying float vBladeY;uniform float uTime,uWinter;uniform vec3 uPlayerPos;uniform vec4 uPetPos;\n"+sh.vertexShader.replace("#include <begin_vertex>",
         `#include <begin_vertex>
         vBladeY=aBladeY;
         #ifdef USE_INSTANCING
@@ -12039,12 +12812,26 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         transformed.y*=mix(dFade,spread,.5)*(1.-.68*uWinter);
         transformed.x+=sin(uTime*1.85+instW.x*.75+instW.z*.55)*aBladeY*aBladeY*0.056*dFade;
         transformed.z+=cos(uTime*1.55+instW.z*.65)*aBladeY*aBladeY*0.035*dFade;
+        float _gInv=1.0/max(0.04,dot(instanceMatrix[0].xz,instanceMatrix[0].xz));
         vec2 _sp=instW.xz-uPlayerPos.xz;
         float _spl=length(_sp);
-        if(_spl<1.25&&_spl>0.01){
-          float _bp=(1.0-_spl/1.25); _bp=_bp*_bp*aBladeY*aBladeY*dFade;
-          transformed.xz+=(_sp/_spl)*_bp*0.32;
-          transformed.y-=_bp*0.10;
+        if(_spl<1.65&&_spl>0.01){
+          float _bp=(1.0-_spl/1.65); _bp=_bp*_bp*aBladeY*aBladeY*dFade;
+          vec2 _gw=(_sp/_spl)*(_bp*0.44);
+          transformed.x+=dot(_gw,instanceMatrix[0].xz)*_gInv;
+          transformed.z+=dot(_gw,instanceMatrix[2].xz)*_gInv;
+          transformed.y-=_bp*0.14;
+        }
+        if(uPetPos.w>0.5){
+          vec2 _sw=instW.xz-uPetPos.xz;
+          float _swl=length(_sw);
+          if(_swl<1.25&&_swl>0.01){
+            float _bw=(1.0-_swl/1.25); _bw=_bw*_bw*aBladeY*aBladeY*dFade;
+            vec2 _gww=(_sw/_swl)*(_bw*0.32);
+            transformed.x+=dot(_gww,instanceMatrix[0].xz)*_gInv;
+            transformed.z+=dot(_gww,instanceMatrix[2].xz)*_gInv;
+            transformed.y-=_bw*0.10;
+          }
         }
         #endif`);
       sh.fragmentShader="varying float vBladeY;uniform float uWinter;\n"+sh.fragmentShader
@@ -12071,7 +12858,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const wx=(gx+r1*0.92)*SG_STEP, wz=(gz+r2*0.92)*SG_STEP;
       const y=surfaceY(wx,wz);
       const slope=Math.abs(surfaceY(wx+1.2,wz)-y)+Math.abs(surfaceY(wx,wz+1.2)-y);
-      const ok=y>0.48&&y<23.0&&slope<1.2&&Math.hypot(wx,wz)<RADIUS-10&&dist(wx,wz,TOWER.x,TOWER.z)>3.5&&dist(wx,wz,CABIN.x,CABIN.z)>6.2&&dist(wx,wz,BUNKER.x,BUNKER.z)>4.2&&!(CITADEL.altarX!=null&&dist(wx,wz,CITADEL.altarX,CITADEL.altarZ)<4.3)&&!(CITADEL.fireX!=null&&dist(wx,wz,CITADEL.fireX,CITADEL.fireZ)<2.2);
+      const ok=y>0.48&&y<23.0&&slope<1.2&&Math.hypot(wx,wz)<RADIUS-10&&dist(wx,wz,TOWER.x,TOWER.z)>3.5&&dist(wx,wz,CABIN.x,CABIN.z)>6.2&&dist(wx,wz,BUNKER.x,BUNKER.z)>4.2&&dist(wx,wz,RUINS.x,RUINS.z)>6.8&&dist(wx,wz,OLD_CAMP.x,OLD_CAMP.z)>4.8&&dist(wx,wz,WATERFALL.x,WATERFALL.z)>5.2&&!(CITADEL.altarX!=null&&dist(wx,wz,CITADEL.altarX,CITADEL.altarZ)<4.3)&&!(CITADEL.fireX!=null&&dist(wx,wz,CITADEL.fireX,CITADEL.fireZ)<2.2);
       if(!ok){ _dmG.scale.setScalar(0); _dmG.position.set(wx,-50,wz); _dmG.updateMatrix(); sgInst.setMatrixAt(idx,_dmG.matrix); return; }
       const cover=.64+.18*Math.sin(wx*.78+Math.sin(wz*.74))+.22*Math.cos(wz*.67+wx*.27);
       const sc=(.42+.61*r3)*(.35+cover)*(pickCells.has(cellCode(wx,wz))?.32:1.);
@@ -12111,7 +12898,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const idx=((x%grassCount+grassCount)%grassCount)*grassCount+(z%grassCount+grassCount)%grassCount;
         const q=_h2(x,z),r=_h2(z,x+122),wx=(x+q)*.779,wz=(z+r)*.779,y=surfaceY(wx,wz);
         let d=.69+.3*Math.sin(.73*wx+Math.cos(wz*1.2))+.23*Math.cos(.94*wz+.48*wx);
-        if(y<.65||y>24||dist(wx,wz,CABIN.x,CABIN.z)<6.2||dist(wx,wz,CITADEL.x,CITADEL.z)<24||dist(wx,wz,BUNKER.x,BUNKER.z)<3.5||dist(wx,wz,TOWER.x,TOWER.z)<3||dist(wx,wz,_wreckInfo.x,_wreckInfo.z)<3.5)d=0;
+        if(y<.65||y>24||dist(wx,wz,CABIN.x,CABIN.z)<6.2||dist(wx,wz,CITADEL.x,CITADEL.z)<24||dist(wx,wz,BUNKER.x,BUNKER.z)<3.5||dist(wx,wz,TOWER.x,TOWER.z)<3||dist(wx,wz,_wreckInfo.x,_wreckInfo.z)<3.5||dist(wx,wz,RUINS.x,RUINS.z)<6.8||dist(wx,wz,OLD_CAMP.x,OLD_CAMP.z)<4.8||dist(wx,wz,WATERFALL.x,WATERFALL.z)<5.2)d=0;
         const s=Math.max(0,d*(.87+.64*q))*(pickCells.has(cellCode(wx,wz))?.28:1);
         _dmG.position.set(wx,y-.01,wz);_dmG.rotation.set(0,r*6.28,0);_dmG.scale.set(s*1.36,s*1.045,s*1.36);_dmG.updateMatrix();
         bank.setMatrixAt(idx,_dmG.matrix);bank.setColorAt(idx,_cTmp.setHex(r>.91?0xa89b5b:r>.63?0x859143:r>.26?0x626f2c:0x616339).multiplyScalar(.72+q*.3));
@@ -12219,7 +13006,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const x=(ix+.05+.9*r)*step,z=(iz+.05+.9*q)*step,y=surfaceY(x,z);
         if(y<.59||y>23||x*x+z*z>(RADIUS-10)**2||dist(x,z,CABIN.x,CABIN.z)<6.2||
            dist(x,z,BUNKER.x,BUNKER.z)<4.2||dist(x,z,TOWER.x,TOWER.z)<3.5||
-           dist(x,z,CITADEL.x,CITADEL.z)<24||dist(x,z,_wreckInfo.x,_wreckInfo.z)<3.5){
+           dist(x,z,CITADEL.x,CITADEL.z)<24||dist(x,z,_wreckInfo.x,_wreckInfo.z)<3.5||
+           dist(x,z,RUINS.x,RUINS.z)<7.2||dist(x,z,OLD_CAMP.x,OLD_CAMP.z)<5.2||dist(x,z,WATERFALL.x,WATERFALL.z)<5.5){
           roots.setXYZW(i,x,y,z,0);return;
         }
         const w=(1.04+.64*q)*step,ax=Math.cos(t*6.283)*w,az=Math.sin(t*6.283)*w;
@@ -15082,6 +15870,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   const smoke=makePS(68,1.72,[.58,.62,.68],0.06,false,.34,true);
   loadNBTexture("smoke_puff",{repeat:false,linear:false},st=>{ smoke.mat.map=st; smoke.mat.needsUpdate=true; });
   const magic=makePS(65,.28,[.32,1.25,1.05],.6);
+  waterfallMist=makePS(44,1.45,[.78,.88,.92],.14,false,.28,true);
+  loadNBTexture("smoke_puff",{repeat:false,linear:false},st=>{ waterfallMist.mat.map=st; waterfallMist.mat.needsUpdate=true; });
   const bloodPS=(()=>{
     const n=110, pos=new Float32Array(n*3), col=new Float32Array(n*3), vel=new Float32Array(n*3), life=new Float32Array(n), max=new Float32Array(n);
     for(let i=0;i<n;i++) pos[i*3+1]=-999;
@@ -15837,7 +16627,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       dur:{axe:0,pick:0,knife:0,spear:0,bow:0,rod:0},
       durMax:{axe:85,pick:85,knife:70,spear:75,bow:85,rod:60},
       equip:"fist",heldItem:null,hotbarOrder:["fist"],dpad:{up:"",right:"",down:"",left:""},torchT:0,
-      compass:false,lives:3,deathPending:false,spares:[],hp:100,hunger:100,thirst:100,warm:100,stam:150,mind:100,armor:0,bleed:0,oxygen:100,underwater:false,spoil:300,time:DAY*0.02,towerFound:false,citadelFound:false,cabinFound:false,cabinLooted:false,cabinUnlocked:false,cabinDoorOpen:false,cabinKeyLooted:false,cabinChestLoot:null,bunkerFound:false,bunkerLooted:false,bunkerUnlocked:false,bunkerDoorOpen:false,bunkerKeyLooted:false,citadelKeyLooted:false,altarUnlocked:false,bunkerCrateLoot:null,inBunker:false,steelAxe:false,flashlight:false,flashOn:false,arrowType:"normal",notesFound:[],coltXP:0,coltLv:1,upg:{quiver:false,armor:false},challenges:[],fogGrid:null,
+      compass:false,lives:3,deathPending:false,spares:[],hp:100,hunger:100,thirst:100,warm:100,stam:150,mind:100,armor:0,bleed:0,oxygen:100,underwater:false,spoil:300,time:DAY*0.02,towerFound:false,citadelFound:false,cabinFound:false,cabinLooted:false,cabinUnlocked:false,cabinDoorOpen:false,cabinKeyLooted:false,cabinChestLoot:null,bunkerFound:false,bunkerLooted:false,bunkerUnlocked:false,bunkerDoorOpen:false,bunkerKeyLooted:false,citadelKeyLooted:false,altarUnlocked:false,bunkerCrateLoot:null,inBunker:false,waterfallFound:false,ruinsFound:false,campFound:false,steelAxe:false,flashlight:false,flashOn:false,arrowType:"normal",notesFound:[],coltXP:0,coltLv:1,upg:{quiver:false,armor:false},challenges:[],fogGrid:null,
       px:SPAWN.x,py:heightAt(SPAWN.x,SPAWN.z),pz:SPAWN.z,yaw:0,pitch:0,vy:0,climbed:false,crouch:false,
       got:{wood:0,stone:0,hunt:false,cook:false,tower:false,fire:false,shelter:false},
       rain:0,fog:0,winter:false,reveal:0,respawns:0,cause:"",diff:settings.diff,mode:settings.mode,ach:[],armorMade:false,coat:false,
@@ -16451,12 +17241,55 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       S.bunkerFound=true;
       say("You discovered the Underground Bunker entrance! Marked on your map.",4800);
     }
+    if(!S.waterfallFound&&(known(WATERFALL.x,WATERFALL.z)||dist(wx,wz,WATERFALL.x,WATERFALL.z)<46)){
+      S.waterfallFound=true;
+      say("You discovered the Mountain Spring Waterfall! Marked on your map.",4200);
+    }
+    if(!S.ruinsFound&&(known(RUINS.x,RUINS.z)||dist(wx,wz,RUINS.x,RUINS.z)<48)){
+      S.ruinsFound=true;
+      say("You discovered the Ancient Relay Ruins! Marked on your map.",4400);
+    }
+    if(!S.campFound&&(known(OLD_CAMP.x,OLD_CAMP.z)||dist(wx,wz,OLD_CAMP.x,OLD_CAMP.z)<44)){
+      S.campFound=true;
+      say("You discovered the Abandoned Lakeshore Camp! Marked on your map.",4200);
+    }
   }
   function drawHouseIcon(ctx,x,y,sz=5){
     ctx.save(); ctx.translate(x,y);
     ctx.fillStyle="#7ad66e"; ctx.fillRect(-sz*.7,-sz*.1,sz*1.4,sz*1.0);
     ctx.fillStyle="#e5a952"; ctx.beginPath(); ctx.moveTo(0,-sz*1.1); ctx.lineTo(sz*1.05,-sz*.05); ctx.lineTo(-sz*1.05,-sz*.05); ctx.closePath(); ctx.fill();
     ctx.fillStyle="#1a221c"; ctx.fillRect(-sz*.22,sz*.25,sz*.44,sz*.65);
+    ctx.restore();
+  }
+  function drawWaterfallIcon(ctx,x,y,sz=6){
+    ctx.save(); ctx.translate(x,y);
+    ctx.fillStyle="rgba(10,24,32,0.88)"; ctx.strokeStyle="#62dcff"; ctx.lineWidth=Math.max(1.1,sz*0.18);
+    ctx.beginPath(); ctx.arc(0,0,sz*1.18,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.strokeStyle="#8eeeff"; ctx.lineWidth=Math.max(1.1,sz*0.2);
+    for(const ox of [-sz*.36,0,sz*.36]){
+      ctx.beginPath(); ctx.moveTo(ox,-sz*.65); ctx.lineTo(ox,sz*.42); ctx.stroke();
+    }
+    ctx.fillStyle="#c9f7ff"; ctx.beginPath(); ctx.ellipse(0,sz*.56,sz*.68,sz*.24,0,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+  function drawRuinsIcon(ctx,x,y,sz=6){
+    ctx.save(); ctx.translate(x,y);
+    ctx.fillStyle="rgba(22,22,20,0.88)"; ctx.strokeStyle="#c7c4a8"; ctx.lineWidth=Math.max(1.1,sz*0.18);
+    ctx.beginPath(); ctx.arc(0,0,sz*1.18,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle="#d8d4b8";
+    ctx.fillRect(-sz*.66,-sz*.52,sz*.28,sz*1.14);
+    ctx.fillRect(sz*.38,-sz*.52,sz*.28,sz*1.14);
+    ctx.fillRect(-sz*.78,-sz*.68,sz*1.56,sz*.26);
+    ctx.restore();
+  }
+  function drawCampIcon(ctx,x,y,sz=6){
+    ctx.save(); ctx.translate(x,y);
+    ctx.fillStyle="rgba(24,18,12,0.88)"; ctx.strokeStyle="#e5b06e"; ctx.lineWidth=Math.max(1.1,sz*0.18);
+    ctx.beginPath(); ctx.arc(0,0,sz*1.18,0,Math.PI*2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle="#e5b06e";
+    ctx.beginPath(); ctx.moveTo(0,-sz*.76); ctx.lineTo(sz*.78,sz*.62); ctx.lineTo(-sz*.78,sz*.62); ctx.closePath(); ctx.fill();
+    ctx.fillStyle="#24190e";
+    ctx.beginPath(); ctx.moveTo(0,-sz*.10); ctx.lineTo(sz*.28,sz*.62); ctx.lineTo(-sz*.28,sz*.62); ctx.closePath(); ctx.fill();
     ctx.restore();
   }
   const survey={x:0,z:0,active:false},dial=document.createElement('canvas');
@@ -16585,9 +17418,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const tl=$("fmapTowerLeg"); if(tl) tl.style.display=(S.towerFound||S.heliDown||_revAll)?"inline":"none";
     if(S.cabinFound||_revAll){ drawCabinIcon(fctx, toX(CABIN.x), toY(CABIN.z), 10.2*ic); }
     if(S.bunkerFound||_revAll){ fctx.fillStyle="#7ad0ff"; fctx.strokeStyle="#0d1418"; fctx.lineWidth=2*ic; fctx.fillRect(toX(BUNKER.x)-6*ic,toY(BUNKER.z)-6*ic,12*ic,12*ic); fctx.strokeRect(toX(BUNKER.x)-6*ic,toY(BUNKER.z)-6*ic,12*ic,12*ic); }
+    if(S.waterfallFound||_revAll){ drawWaterfallIcon(fctx, toX(WATERFALL.x), toY(WATERFALL.z), 8.6*ic); }
+    if(S.ruinsFound||_revAll){ drawRuinsIcon(fctx, toX(RUINS.x), toY(RUINS.z), 8.6*ic); }
+    if(S.campFound||_revAll){ drawCampIcon(fctx, toX(OLD_CAMP.x), toY(OLD_CAMP.z), 8.4*ic); }
     const cl=$("fmapCitadelLeg"); if(cl) cl.style.display=(S.citadelFound||_revAll)?"inline":"none";
     const cbl=$("fmapCabinLeg"); if(cbl) cbl.style.display=(S.cabinFound||_revAll)?"inline":"none";
     const bkl=$("fmapBunkerLeg"); if(bkl) bkl.style.display=(S.bunkerFound||_revAll)?"inline":"none";
+    const wfl=$("fmapWaterfallLeg"); if(wfl) wfl.style.display=(S.waterfallFound||_revAll)?"inline":"none";
+    const rnl=$("fmapRuinsLeg"); if(rnl) rnl.style.display=(S.ruinsFound||_revAll)?"inline":"none";
+    const cml=$("fmapCampLeg"); if(cml) cml.style.display=(S.campFound||_revAll)?"inline":"none";
     if(S.compass&&waypoint){
       const px=toX(waypoint.x), py=toY(waypoint.z);
       fctx.save();fctx.translate(px,py);fctx.scale(ic,ic);
@@ -16603,7 +17442,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     fctx.fillStyle="#fff"; fctx.strokeStyle="#0a1014"; fctx.lineWidth=1.8*ic;
     fctx.beginPath(); fctx.moveTo(0,-9.5*ic); fctx.lineTo(7*ic,8*ic); fctx.lineTo(0,3.5*ic); fctx.lineTo(-7*ic,8*ic); fctx.closePath(); fctx.fill(); fctx.stroke();
     fctx.restore();
-    for(const [poi,found,title] of [[TOWER,S.towerFound||S.heliDown,'Watchtower'],[CITADEL,S.citadelFound,'Citadel'],[CABIN,S.cabinFound,'Cabin'],[BUNKER,S.bunkerFound,'Bunker']]){
+    for(const [poi,found,title] of [[TOWER,S.towerFound||S.heliDown,'Watchtower'],[CITADEL,S.citadelFound,'Citadel'],[CABIN,S.cabinFound,'Cabin'],[BUNKER,S.bunkerFound,'Bunker'],[WATERFALL,S.waterfallFound,'Spring'],[RUINS,S.ruinsFound,'Old Ruins'],[OLD_CAMP,S.campFound,'Old Camp']]){
       if(!found&&!_revAll)continue;
       const x=toX(poi.x),y=toY(poi.z);
       fctx.save();fctx.font='600 '+Math.round(12*ic)+'px system-ui';fctx.textAlign='center';
@@ -16722,6 +17561,21 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(bkm>R-9){ bkx*=(R-9)/bkm; bkz*=(R-9)/bkm; }
       mctx.fillStyle="#7ad0ff"; mctx.strokeStyle="#0d1418"; mctx.lineWidth=1.2;
       mctx.fillRect(bkx-4,bkz-4,8,8); mctx.strokeRect(bkx-4,bkz-4,8,8);
+    }
+    if(S.waterfallFound||rev){
+      let wfx=(WATERFALL.x-S.px)*sc, wfz=(WATERFALL.z-S.pz)*sc; const wfm=Math.hypot(wfx,wfz);
+      if(wfm>R-9){ wfx*=(R-9)/wfm; wfz*=(R-9)/wfm; }
+      mctx.save(); mctx.translate(wfx,wfz); mctx.rotate(-S.yaw); drawWaterfallIcon(mctx,0,0,4.6); mctx.restore();
+    }
+    if(S.ruinsFound||rev){
+      let rnx=(RUINS.x-S.px)*sc, rnz=(RUINS.z-S.pz)*sc; const rnm=Math.hypot(rnx,rnz);
+      if(rnm>R-9){ rnx*=(R-9)/rnm; rnz*=(R-9)/rnm; }
+      mctx.save(); mctx.translate(rnx,rnz); mctx.rotate(-S.yaw); drawRuinsIcon(mctx,0,0,4.6); mctx.restore();
+    }
+    if(S.campFound||rev){
+      let cmx=(OLD_CAMP.x-S.px)*sc, cmz=(OLD_CAMP.z-S.pz)*sc; const cmm=Math.hypot(cmx,cmz);
+      if(cmm>R-9){ cmx*=(R-9)/cmm; cmz*=(R-9)/cmm; }
+      mctx.save(); mctx.translate(cmx,cmz); mctx.rotate(-S.yaw); drawCampIcon(mctx,0,0,4.5); mctx.restore();
     }
     mctx.save(); mctx.translate(0,-(R-9)); mctx.rotate(-S.yaw);
     mctx.fillStyle="#e4c47c"; mctx.font="bold 13px sans-serif"; mctx.textAlign="center"; mctx.textBaseline="middle"; mctx.fillText("N",0,0);
@@ -20409,6 +21263,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     else if((S.inv.farrow||0)>0){ fire=true; S.inv.farrow--; }
     else { poison=true; S.inv.parrow--; }
     attackCd=.65; swing=1; Aud.shoot(); makeNoise(S.px,S.pz,S.crouch?.4:.9);
+    if(window._startleBirds && !S.crouch) window._startleBirds(S.px,S.pz,1.15);
     const {dir,spd,origin}=projLaunchParams("bow",pow);
     const m=makeProjectileMesh("arrow",poison); m.quaternion.setFromUnitVectors(UP,dir);
     if(fire){
@@ -20423,6 +21278,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function throwSpear(pow=1){
     if(attackCd>0||!S.spear) return;
     attackCd=.65; swing=1; spearThrowAnim=1; Aud.shoot(); makeNoise(S.px,S.pz,S.crouch?.45:.85);
+    if(window._startleBirds && !S.crouch) window._startleBirds(S.px,S.pz,1.05);
     const {dir,spd,origin}=projLaunchParams("spear",pow);
     const m=makeProjectileMesh("spear",false); m.quaternion.setFromUnitVectors(UP,dir);
     m.position.copy(origin); scene.add(m);
@@ -22914,8 +23770,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const sec=now/1000;
     grassU.uTime.value=sec;
     grassU.uPlayerPos.value.set(S.px, S.py, S.pz);
+    const _pw=pet();
+    if(_pw&&_pw.group&&!S.inBunker) grassU.uPetPos.value.set(_pw.group.position.x, _pw.group.position.y, _pw.group.position.z, 1);
+    else grassU.uPetPos.value.set(99999, 0, 99999, 0);
     windU.uTime.value=sec;
     windU.uWind.value=1+S.rain*1.2+(S.winter?.5:0);
+    updateLivingWorld(dt, sec, nightK);
     const cp=camera.position;
     moteMat.opacity=S.inBunker?0:clamp(nightK,0,1)*(1-S.rain*.8)*(S.winter?.22:.32);
     motes.visible=moteMat.opacity>.015;
@@ -26355,7 +27215,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       <div class="menu-meta">${MODES[settings.mode]} · ${DIFFS[settings.diff].n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>
-      <small class="menu-version">Version: Beta 0.1</small>`;
+      <small class="menu-version">Version: Beta 0.2</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>showStoryIntro());
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
