@@ -85,20 +85,18 @@
   }
   #objective{
     position:relative;right:0;top:0;margin:0;width:100%;box-sizing:border-box;padding:9px 12px;font-size:12px;line-height:1.45;
-    overflow-wrap:break-word;pointer-events:auto;
-    background:rgba(16,20,24,.70);border-top:none;border-right:none;border-radius:0 0 0 14px;
+    overflow-wrap:break-word;pointer-events:none;
+    background:rgba(16,20,24,.24);border-top:none;border-right:none;border-radius:0 0 0 14px;
   }
-  .obj-head{display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer;user-select:none}
-  .obj-toggle{
-    border:1px solid var(--border);background:rgba(255,255,255,.06);color:var(--accent);
-    font-size:10px;font-weight:700;padding:2px 7px;border-radius:6px;letter-spacing:.04em;
-    text-transform:uppercase;cursor:pointer;flex-shrink:0;
+  .obj-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;user-select:none}
+  .obj-step{
+    color:#f3ddb4;font-size:10px;font-weight:700;letter-spacing:.06em;
+    opacity:.92;flex-shrink:0;padding-top:1px;
   }
-  .obj-toggle:hover{background:rgba(229,169,82,.18);border-color:var(--accent)}
   .obj-current{
-    margin:5px 0 4px;padding:6px 8px;border-radius:7px;
-    background:rgba(229,169,82,.10);border:1px solid rgba(229,169,82,.26);
-    color:#f3e6cc;font-size:11.5px;font-weight:600;line-height:1.35;
+    margin:5px 0 4px;padding:6px 8px;border-radius:5px;
+    background:rgba(12,20,16,.24);border:1px solid rgba(229,191,132,.30);
+    color:#fff7e6;font-size:11.8px;font-weight:600;line-height:1.38;
     display:flex;align-items:flex-start;gap:6px;
   }
   .obj-current::before{content:"▸";color:var(--accent);flex-shrink:0}
@@ -134,11 +132,6 @@
     cursor:pointer;flex-shrink:0;
   }
   .pin-pill:hover,.pin-pill.on{background:rgba(229,169,82,.2);border-color:var(--accent);color:var(--accent)}
-  #objective ul{list-style:none;margin:6px 0 8px;padding:0}
-  #objective li{padding:2.5px 0;color:#d8dee6;display:flex;align-items:flex-start;gap:7px;font-size:11.5px;line-height:1.35}
-  #objective li::before{content:"•";color:var(--accent);font-size:13px;line-height:1.1;flex-shrink:0}
-  #objective li.done{color:#6f7a85;text-decoration:line-through}
-  #objective li.done::before{content:"✓";color:var(--ok);font-size:11px;margin-top:1px}
   #objective .tm{font-variant-numeric:tabular-nums;font-size:13px;font-weight:600;color:#fff;margin-bottom:6px}
   #minimap{
     position:absolute;top:max(58px,calc(env(safe-area-inset-top) + 48px));
@@ -790,6 +783,13 @@ Arrow impact, field ambiences, footstep and axe variations generated with Sound.
 #panel .inv-inspect,.gp-legend,#panel .bcard,#panel .loot-pane{background:#060e0a69;border:1px solid #bec9a429;border-radius:3px}
 #panel .cost-chip,#panel .pin-pill{border-radius:2px}
 #hud #stats,#hud #objective,#hud .hb,#hud #message,#hud #hint{border-radius:2px;border:1px solid #cec9a62e;background:#08120ed9;box-shadow:0 2px 12px #050e0a38;color:#fcf3de}
+#hud #objective{pointer-events:none;background:rgba(8,18,14,.24);border:1px solid rgba(206,201,166,.16);box-shadow:0 2px 10px rgba(0,0,0,.18);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px);color:#fff8e8;text-shadow:0 1px 3px rgba(0,0,0,.95),0 0 8px rgba(0,0,0,.62)}
+#hud #objective .label{color:#e6eee0;text-shadow:0 1px 3px rgba(0,0,0,.95),0 0 7px rgba(0,0,0,.58)}
+#hud #objective .tm{color:#fff4dc;text-shadow:0 1px 3px rgba(0,0,0,.98),0 0 8px rgba(0,0,0,.65)}
+#hud #objective .obj-step{color:#f5dfb4;text-shadow:0 1px 3px rgba(0,0,0,.98),0 0 7px rgba(0,0,0,.62)}
+#hud #objective .obj-current{background:rgba(10,18,14,.24);border-color:rgba(229,191,132,.34);color:#fff8e8;text-shadow:0 1px 3px rgba(0,0,0,.98),0 0 8px rgba(0,0,0,.68)}
+#hud #objective .obj-current.rescue{border-color:rgba(255,154,106,.52);color:#ffe4d4}
+#hud #objective .obj-current.landed{border-color:rgba(127,224,138,.58);color:#dcffe0}
 #hud .hb.on{border-color:#dbc388;background:#232b1bb3;border-bottom:3px solid #ebc587}
 #hud #stats:not(.expanded){width:166px}
 @media (max-height:540px) and (min-aspect-ratio:6/5){
@@ -19121,7 +19121,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   let attackCd=0, swing=0, intCd=0, interactHeld=false, interactPressed=false, flash=0, bobT=0, elapsed=0;
   let msgTimer=0, lightning=0, lightT=8, thunderIn=-1, howlT=25, shake=0, stepT=0, toastT=0, tipT=0, fov=activeBaseFov();
   let noise=0, noiseX=0, noiseZ=0, waypoint=null, buildMode=null, ghost=null;
-  let camH=1.7, hitT=0, rotorT=0, bossRef=null, lastWinter=null, winterMix=0, objExpanded=false, pinnedRecipe=null, settingsView="main";
+  let camH=1.7, hitT=0, rotorT=0, bossRef=null, lastWinter=null, winterMix=0, pinnedRecipe=null, settingsView="main";
   let aiming=false, drawHeld=false, drawPower=0, gpPrevR2=false, gpPrevLB=false, gpPrevRB=false, gpLbRbCombo=false, gpDevChestT=0, gpDevChestDone=false, mouseAim=false;
   const stuckProj=[];
   const tipsShown={}, achQueue=[];
@@ -19410,19 +19410,81 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       S.buffs.tea>0?`Warmed ${Math.ceil(S.buffs.tea)}s`:"",S.coat?"Fur Coat":"",totemsFound()>=5?"Blessed":"",
       pet()?"Fang":"",S.reveal>0?`Map ${Math.ceil(S.reveal)}s`:""].filter(Boolean).join(" · ");
   }
+  function radioPartObjectiveText(){
+    const have=Math.min(3,S.inv.radio||0);
+    if(bag&&(bag.inv?.radio||0)>0) return `Recover your lost backpack for radio parts (${have}/3)`;
+    const bunkerHasRadio=(BUNKER.crateObj?.loot?.radio||0)>0;
+    const altarHasRadio=!!(CITADEL.altarCrate&&(CITADEL.altarCrate.part||(CITADEL.altarCrate.loot?.radio||0)>0));
+    const wildHasRadio=resources.some(r=>r.type==="crate"&&r!==CITADEL.altarCrate&&!r.isCitadelAltar&&(r.part||(r.loot?.radio||0)>0));
+    const bunkerStep=()=>{
+      if(!S.bunkerUnlocked&&!S.bunkerKeyLooted) return `Defeat the Bunker Guardian for the Bunker Key (${have}/3 parts)`;
+      if(!S.bunkerUnlocked) return `Unlock the Underground Bunker hatch (${have}/3 parts)`;
+      if(!S.flashlight&&!(S.inv.torch>0)&&S.torchT<=0) return `Craft a Torch and search the Bunker crate (${have}/3 parts)`;
+      return `Loot the Underground Bunker crate for a radio part (${have}/3)`;
+    };
+    const citadelStep=()=>{
+      if(!S.altarUnlocked&&!S.citadelKeyLooted) return `Defeat the Citadel Chieftain for the Citadel Key (${have}/3 parts)`;
+      if(!S.altarUnlocked) return `Unlock the Chief's Altar Crate for a radio part (${have}/3)`;
+      return `Take the radio part from the Chief's Altar Crate (${have}/3)`;
+    };
+    if(S.inBunker&&bunkerHasRadio) return bunkerStep();
+    const canBunker=S.bunkerFound&&bunkerHasRadio;
+    const canCitadel=S.citadelFound&&altarHasRadio;
+    if(canBunker&&canCitadel){
+      const dC=dist(S.px,S.pz,CITADEL.x,CITADEL.z), dB=dist(S.px,S.pz,BUNKER.x,BUNKER.z);
+      return (dC<100&&dC<dB)?citadelStep():bunkerStep();
+    }
+    if(canBunker) return bunkerStep();
+    if(canCitadel) return citadelStep();
+    if(wildHasRadio&&!bunkerHasRadio&&!altarHasRadio) return `Search forest supply crates for the last radio part (${have}/3)`;
+    if(bunkerHasRadio&&!S.bunkerFound&&S.cabinFound&&!S.cabinLooted) return `Search the Ranger's Cabin for gear & bunker clues (${have}/3 parts)`;
+    if(bunkerHasRadio&&!S.bunkerFound&&!wildHasRadio) return `Find the Underground Bunker for a radio part (${have}/3)`;
+    if(altarHasRadio&&!S.citadelFound&&!wildHasRadio&&!bunkerHasRadio) return `Explore the outer valley for the last radio part (${have}/3)`;
+    return `Find 3 radio parts across the valley (${have}/3)`;
+  }
   const OBJ_BASE=[
-    ["Gather 8 wood and 4 stone",()=>S.got.wood>=8&&S.got.stone>=4],
-    ["Craft an axe or a spear",()=>S.axe||S.spear],
-    ["Light a campfire",()=>S.got.fire],
-    ["Build a shelter",()=>S.got.shelter],
-    ["Hunt and cook meat",()=>S.got.cook],
-    ["Climb the watchtower",()=>S.got.tower]
+    ["Gather wood and stone",()=>(S.got.wood>=4&&S.got.stone>=4)||S.axe||S.knife||S.spear||S.bow,"gather",
+      ()=>`Gather wood (${Math.min(4,S.got.wood||0)}/4) and stone (${Math.min(4,S.got.stone||0)}/4)`],
+    ["Craft basic tools (Axe & Knife)",()=>!!(S.axe&&S.knife),"tools",
+      ()=>!S.axe&&!S.knife?"Craft a Stone Axe and a Stone Knife":!S.axe?"Craft a Stone Axe":"Craft a Stone Knife"],
+    ["Craft a weapon (Spear or Bow)",()=>!!(S.spear||S.bow),"weapon",
+      ()=>"Craft a Wooden Spear or Simple Bow"],
+    ["Light a campfire",()=>!!S.got.fire,"fire",
+      ()=>"Light a campfire"],
+    ["Build a shelter",()=>!!S.got.shelter,"shelter",
+      ()=>"Build a shelter or roofed cabin"],
+    ["Hunt and cook meat",()=>!!S.got.cook,"cook",
+      ()=>!S.got.hunt&&!(S.inv.raw>0)&&!(S.inv.fish>0)?"Hunt an animal and harvest its meat":"Cook meat over a lit campfire"],
+    ["Climb the watchtower",()=>!!S.got.tower,"tower",
+      ()=>S.towerFound?"Climb the Watchtower to scout the valley":"Explore the valley and find the Watchtower"],
+    ["Craft bone armor",()=>!!S.armorMade,"armor",
+      ()=>`Craft Bone Armor (${Math.min(4,S.inv.bone||0)}/4 bone, ${Math.min(2,S.inv.hide||0)}/2 hide)`],
+    ["Find all 3 radio parts",()=>(S.inv.radio||0)>=3||S.rescueT>=0||S.heliDown,"parts",
+      ()=>radioPartObjectiveText()]
   ];
+  function isObjReached(id,test){
+    if(id==="parts") return test()||S.rescueT>=0||S.heliDown;
+    return test()||(Array.isArray(S.reached)&&S.reached.includes(id));
+  }
   function getOBJ(){
     const rdone=S.rescueT>=0||S.heliDown;
-    const radio=[rdone?"Call rescue on the radio":`Find 3 radio parts and call the helicopter (${Math.min(3,S.inv.radio)}/3)`,()=>rdone];
-    const last=S.mode==="endless"?[`Survive — Day ${S.dayIdx+1} (best ${settings.best||0})`,()=>false]:["Board the rescue helicopter",()=>false];
-    return [...OBJ_BASE,radio,last];
+    const base=OBJ_BASE.map(([title,test,id,live])=>({
+      id,title,text:live?live():title,done:isObjReached(id,test)
+    }));
+    const call={
+      id:"call",
+      title:"Call rescue on the radio",
+      text:S.climbed?"Repair the radio and call the helicopter":"Climb the Watchtower and call the helicopter",
+      done:rdone
+    };
+    const last=S.heliDown
+      ? {id:"extract",title:"Board the rescue helicopter",text:"Board the rescue helicopter at the helipad",done:false,cls:" landed"}
+      : S.rescueT>0
+        ? {id:"extract",title:"Board the rescue helicopter",text:`Survive until the helicopter lands (${Math.ceil(S.rescueT)}s)`,done:false,cls:" rescue"}
+        : S.mode==="endless"
+          ? {id:"extract",title:"Survive endlessly",text:`Survive — Day ${S.dayIdx+1} (best ${settings.best||0})`,done:false}
+          : {id:"extract",title:"Board the rescue helicopter",text:"Board the rescue helicopter",done:false};
+    return [...base,call,last];
   }
   const ARROWS=["↑","↗","→","↘","↓","↙","←","↖"];
   let objectiveMarkup="";
@@ -19430,9 +19492,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const phase=(S.time/DAY)%1, h=(6+phase*24)%24;
     const hh=String(Math.floor(h)).padStart(2,"0"), mm=String(Math.floor((h%1)*60)).padStart(2,"0");
     const e=Math.sin(phase*Math.PI*2);
-    const left=Math.max(0,Math.ceil(DAY-S.time));
-    if(!S.reached)S.reached=[];
-    for(let i=0;i<OBJ_BASE.length;i++)if(OBJ_BASE[i][1]())S.reached[i]=true;
+    if(!Array.isArray(S.reached))S.reached=[];
+    for(const [,test,id] of OBJ_BASE){
+      if(id==="parts"){
+        if((S.rescueT>=0||S.heliDown)&&!S.reached.includes(id)) S.reached.push(id);
+      } else if(test()&&!S.reached.includes(id)){
+        S.reached.push(id);
+      }
+    }
     const tgt=S.heliDown?HELI:TOWER;
     const dx=tgt.x-S.px, dz=tgt.z-S.pz;
     const fx=-Math.sin(S.yaw), fz=-Math.cos(S.yaw), rx=Math.cos(S.yaw), rz=-Math.sin(S.yaw);
@@ -19441,29 +19508,29 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const _bmLeft=(S.blood&&S.bmWaveActive)?savages.filter(s=>s.alive&&s.bloodRaider).length:0;
     const wx=(S.winter?" · WINTER":"")+(S.blood?(_bmLeft>0?` · BLOOD MOON (${_bmLeft} left)`:" · BLOOD MOON"):"")+(S.rain>.8?(S.winter?" · blizzard":" · storm"):S.rain>.4?(S.winter?" · snow":" · rain"):"")+(S.fog>.5?" · fog":"");
     const wp=S.compass&&waypoint?`<div class="label">Pin ${Math.round(dist(S.px,S.pz,waypoint.x,waypoint.z))} m</div>`:"";
-    const bg=bag?`<div class="label" style="color:#c9a0ff">Lost Backpack ${Math.round(dist(S.px,S.pz,bag.x,bag.z))} m</div>`:"";
+    const bg=bag?`<div class="label" style="color:#d6b8ff">Lost Backpack ${Math.round(dist(S.px,S.pz,bag.x,bag.z))} m</div>`:"";
     const p=pet();
     const wolfCmdLbl=p?(p.recalling?"Returning":p.cmd==="passive"?"Do not engage":p.cmd==="stay"?"Staying":p.cmd==="hunt"?"Hunting":"Following"):"";
     const pt=p?(p.hungry
-      ? `<div class="label" style="color:#ff8a5a;font-weight:700">Fang ${Math.round(p.hp/p.max*100)}% · HUNGRY (${Math.max(1,Math.ceil(240-(p.hungryT||0)))}s) — feed meat!</div>`
-      : `<div class="label" style="color:#5ad0ff">Fang ${Math.round(p.hp/p.max*100)}% · ${wolfCmdLbl}</div>`):"";
+      ? `<div class="label" style="color:#ff9e74;font-weight:700">Fang ${Math.round(p.hp/p.max*100)}% · HUNGRY (${Math.max(1,Math.ceil(240-(p.hungryT||0)))}s) — feed meat!</div>`
+      : `<div class="label" style="color:#7ae0ff">Fang ${Math.round(p.hp/p.max*100)}% · ${wolfCmdLbl}</div>`):"";
     const clock=`Day ${S.dayIdx+1}`;
-    const resc=S.heliDown?`<div class="label" style="color:#7fe08a">The helicopter is waiting!</div>`:
-      S.rescueT>0?`<div class="label" style="color:#ff8a5a">Rescue in ${Math.ceil(S.rescueT)}s</div>`:"";
     const objs=getOBJ();
-    const curObj=objs.find(([,f])=>!f());
-    const doneCnt=objs.filter(([,f])=>f()).length;
-    const objBody=objExpanded
-      ? `<ul>`+objs.map(([t,f])=>`<li class="${f()?"done":""}">${t}</li>`).join("")+`</ul>`
-      : `<div class="obj-current">${curObj?curObj[0]:"All objectives completed!"}</div>`;
+    const doneCnt=objs.filter(o=>o.done).length;
+    const curObj=(S.heliDown||S.rescueT>0)
+      ? objs[objs.length-1]
+      : ((S.inv.radio||0)>=3&&S.rescueT<0)
+        ? objs[objs.length-2]
+        : objs.find(o=>!o.done);
+    const curCls=curObj?.cls||"";
+    const objBody=`<div class="obj-current${curCls}">${curObj?curObj.text:"All objectives completed!"}</div>`;
     const markup =
-      `<div class="obj-head" id="objToggleRow"><div><div class="label">Time</div><div class="tm" style="margin-bottom:0">${hh}:${mm} · ${clock}${e<=.05?(e>-.08?(phase<.25||phase>.75?" · Dawn":" · Dusk"):" · Night"):""}${wx}</div></div>`+
-      `<button type="button" class="obj-toggle" id="objToggleBtn">${objExpanded?"▴":"▾"} ${doneCnt}/${objs.length}</button></div>`+resc+
+      `<div class="obj-head"><div><div class="label">Time</div><div class="tm" style="margin-bottom:0">${hh}:${mm} · ${clock}${e<=.05?(e>-.08?(phase<.25||phase>.75?" · Dawn":" · Dusk"):" · Night"):""}${wx}</div></div>`+
+      `<span class="obj-step">${doneCnt}/${objs.length}</span></div>`+
       objBody+pt+
-      (S.towerFound||S.heliDown?`<div class="label" style="margin-top:4px">${S.heliDown?"Helicopter":"Tower"} ${arrow} ${Math.round(Math.hypot(dx,dz))} m</div>`:`<div class="label" style="margin-top:4px;opacity:.75">Tower · Unexplored</div>`)+wp+bg;
+      (S.towerFound||S.heliDown?`<div class="label" style="margin-top:4px">${S.heliDown?"Helicopter":"Tower"} ${arrow} ${Math.round(Math.hypot(dx,dz))} m</div>`:`<div class="label" style="margin-top:4px;opacity:.85">Tower · Unexplored</div>`)+wp+bg;
     if(markup!==objectiveMarkup){
       objectiveUI.innerHTML=objectiveMarkup=markup;
-      $("objToggleRow").onclick=()=>{objExpanded=!objExpanded;updateObjective();};
     }
     renderPinHud();
   }
@@ -27326,12 +27393,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function roll(){
     const stats=[
-      ['Objectives',completed()+'/8'],[S.stats.legacyClock?'Play since update':'Play time',timecode(S.stats.played||0)],
+      ['Objectives',completed()+'/'+(OBJ_BASE.length+2)],[S.stats.legacyClock?'Play since update':'Play time',timecode(S.stats.played||0)],
       ['Survival',timecode(S.time-DAY*.02,true)],['Deaths',3-S.lives],
       ['Achievements',ACH.filter(([k])=>k==='rescue'||S.ach.includes(k)).length+'/'+ACH.length]];
     return '<small>Silent Forest &nbsp; / &nbsp; Search and rescue</small><strong>Run record</strong><div class="record">'+stats.map(([k,v])=>'<span><b>'+k+'</b>'+v+'</span>').join('')+'</div>';
   }
-  function completed(){return OBJ_BASE.filter(([n,test],i)=>test()||S.reached?.[i]).length+2;}
+  function completed(){return OBJ_BASE.filter(([,test,id])=>isObjReached(id,test)).length+2;}
   // Reuse the HDR colour/depth buffers, bloom and anti-aliasing. Only the
   // live story frames use this lens, with focus measured along the view axis.
   const moonHaze=new THREE.Color(0x395275);
@@ -31083,7 +31150,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 1.5</small>`;
+      <small class="menu-version">Version: Beta 1.6</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
@@ -31134,8 +31201,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const days=Math.floor(S.time/DAY);
     if(S.mode==="endless"&&days>(settings.best||0)) settings.best=days;
     saveSettings();
-    const items=OBJ_BASE.map(([t,f],i)=>`<li>${f()||S.reached?.[i]?"[x]":"[ ]"} ${t}</li>`).join("")+(kind==="rescue"?"<li>[x] Call rescue on the radio</li><li>[x] Board the rescue helicopter</li>":"");
-    const done=OBJ_BASE.filter(o=>o[1]()).length;
+    const rdone=S.rescueT>=0||S.heliDown||kind==="rescue";
+    const items=OBJ_BASE.map(([t,f,id])=>`<li>${isObjReached(id,f)?"[x]":"[ ]"} ${t}</li>`).join("")+(kind==="rescue"?"<li>[x] Call rescue on the radio</li><li>[x] Board the rescue helicopter</li>":(rdone?"<li>[x] Call rescue on the radio</li>":""));
+    const baseDone=OBJ_BASE.filter(([,f,id])=>isObjReached(id,f)).length;
+    const done=kind==="rescue"?completed():(baseDone+(rdone?1:0));
+    const total=kind==="rescue"?(OBJ_BASE.length+2):(OBJ_BASE.length+(rdone?1:0));
     const st=S.stats, mins=Math.floor(S.time/60), secs=Math.floor(S.time%60);
     const title=kind==="rescue"?"You Were Rescued":kind==="dawn"?"Dawn Has Come":"You Fell in the Forest";
     const text=kind==="rescue"?`The helicopter lifts you above the treetops${pet()?", with Fang curled at your feet":""}. Silent Forest fades behind you.`:
@@ -31146,7 +31216,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     overlayBox.innerHTML=`<div class="label">${win?"Survived":"Game Over"} · ${DIFFS[S.diff].n} · ${MODES[S.mode]}</div>
       <h1>${title}</h1>
       <p>${text}</p>
-      <ul>${items}</ul><p>Objectives completed: ${kind==='rescue'?completed():done} of ${kind==='rescue'?8:6}</p>
+      <ul>${items}</ul><p>Objectives completed: ${done} of ${total}</p>
       <div class="inventory">
         <div class="slot"><b>${timecode(S.stats.played||0)}</b>${S.stats.legacyClock?'Play since update':'Play time'}</div>
         <div class="slot"><b>${timecode(S.time-DAY*.02,true)}</b>Survival</div>
@@ -31296,7 +31366,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(e.code==="Tab"||e.code==="KeyC"||e.code==="KeyI") togglePanel("bag");
     else if(e.code==="KeyP"||e.code==="F2"){ e.preventDefault(); toggleGodMode(); }
     else if(e.code==="F3"){ e.preventDefault(); toggleDevFly(); }
-    else if(e.code==="KeyO"){ objExpanded=!objExpanded; updateObjective(); }
     else if(e.code==="Escape") togglePanel("settings");
     else if(paused) return;
     else if(e.code==="KeyE"){ interactHeld=true; interactPressed=true; }
