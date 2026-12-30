@@ -8589,9 +8589,9 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     rabbitTail:new THREE.MeshStandardMaterial({color:0xf0ece4,roughness:.95,metalness:0}),
     roof:new THREE.MeshStandardMaterial({color:0x3a5d32,roughness:.92,side:THREE.DoubleSide}),
     skin:new THREE.MeshStandardMaterial({color:0xd6aa88,roughness:.84,metalness:0}),
-    steel:new THREE.MeshStandardMaterial({color:0xc4cbd0,roughness:.36,metalness:.75}),
+    steel:new THREE.MeshStandardMaterial({color:0xc4cbd0,roughness:.3,metalness:.95}),
     bone:new THREE.MeshStandardMaterial({color:0xdfd8c2,roughness:.78}),
-    hide:new THREE.MeshStandardMaterial({color:0x8a5e3f,roughness:.82,metalness:.03}),
+    hide:new THREE.MeshStandardMaterial({color:0x8a5e3f,roughness:.82,metalness:0}),
     savage:new THREE.MeshStandardMaterial({color:0xb59c84,roughness:.86,metalness:.04}),
     mask:new THREE.MeshStandardMaterial({color:0x2b2118,roughness:.85}),
     meat:new THREE.MeshStandardMaterial({color:0xb0402f,roughness:.75}),
@@ -8599,7 +8599,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     comp:new THREE.MeshStandardMaterial({color:0xc8bfa6,roughness:.88,metalness:.02}),
     glove:new THREE.MeshStandardMaterial({color:0x8e8a82,roughness:.8,metalness:.06}),
     pants:new THREE.MeshStandardMaterial({color:0x575952,roughness:.9,metalness:.02}),
-    boot:new THREE.MeshStandardMaterial({color:0x3d2a1d,roughness:.76,metalness:.06}),
+    boot:new THREE.MeshStandardMaterial({color:0x3d2a1d,roughness:.76,metalness:0}),
     hair:new THREE.MeshStandardMaterial({color:0x2e2016,roughness:.94,metalness:0}),
     sclera:new THREE.MeshStandardMaterial({color:0xdcd9cf,roughness:.45,metalness:0}),
     poison:new THREE.MeshStandardMaterial({color:0x72cc3c,emissive:0x2a6610,emissiveIntensity:.7}),
@@ -8607,8 +8607,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     mushR:new THREE.MeshStandardMaterial({color:0xc9302a,emissive:0x4a0b08,emissiveIntensity:.35,roughness:.62}),
     stem:new THREE.MeshStandardMaterial({color:0xeee2c6,roughness:.88}),
     heli:new THREE.MeshStandardMaterial({color:0xf4f7f2,roughness:.58,metalness:.16}),
-    glass:new THREE.MeshStandardMaterial({color:0x8db4d4,roughness:.08,metalness:.65}),
-    rainw:new THREE.MeshStandardMaterial({color:0x4d92ab,roughness:.12,metalness:.3}),
+    glass:new THREE.MeshStandardMaterial({color:0x8db4d4,roughness:.12,metalness:0,transparent:true,opacity:.48,depthWrite:false}),
+    rainw:new THREE.MeshStandardMaterial({color:0x4d92ab,roughness:.12,metalness:0,transparent:true,opacity:.76,depthWrite:false}),
     iron:new THREE.MeshStandardMaterial({color:0x585c60,roughness:.56,metalness:.66}),
     totem:new THREE.MeshStandardMaterial({color:0xa8b0aa,roughness:.88,metalness:.06}),
     hoof:new THREE.MeshStandardMaterial({color:0x4a4038,roughness:.66,metalness:.06}),
@@ -9210,7 +9210,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   applyPBR(M.knurled, "knurled_metal", [2.0,2.0], 0x5c646e, 1.25, {strength:2.5,rMin:.34,rMax:.70});
   M.moltenIron = new THREE.MeshStandardMaterial({color:0xffffff,emissive:0xff5a18,emissiveIntensity:1.75,roughness:.52,metalness:.25});
   loadNB("molten_iron",{strength:2.8,rMin:.42,rMax:.82},pack=>{ M.moltenIron.map=pack.diff; M.moltenIron.emissiveMap=pack.diff; M.moltenIron.normalMap=pack.normal; M.moltenIron.normalScale.set(1.3,1.3); M.moltenIron.roughnessMap=pack.rough; M.moltenIron.roughness=1; M.moltenIron.needsUpdate=true; });
-  M.bloodDecal = new THREE.MeshBasicMaterial({color:0x781414,transparent:true,opacity:.72});
+  M.bloodDecal = new THREE.MeshStandardMaterial({color:0x781414,roughness:.54,metalness:0,transparent:true,opacity:.72,depthWrite:false});
   loadNBTexture("meat_raw",{repeat:false,linear:false},t=>{ M.bloodDecal.map=t; M.bloodDecal.needsUpdate=true; });
   M.crimsonCape = new THREE.MeshStandardMaterial({color:0xd8b4b4,roughness:.88,side:THREE.DoubleSide});
   applyPBR(M.crimsonCape, "crimson_cape", [1.4,2.2], 0xdcb8b8, 1.25, {strength:2.4,rMin:.78,rMax:.96});
@@ -9335,7 +9335,24 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   const windU={uTime:{value:0},uWind:{value:1}};
   const grassU={uTime:{value:0},uPlayerPos:{value:new THREE.Vector3(SPAWN.x,0,SPAWN.z)},uPetPos:{value:new THREE.Vector4(99999,0,99999,0)},uWinter:{value:0}};
   const foliageU={uSunDir:skyU.sunDir,uSunCol:skyU.sunCol,uSunVis:{value:1.0}};
-  M.needle=new THREE.MeshLambertMaterial({map:needleTex,alphaTest:.335,side:THREE.DoubleSide});
+  // Single-pass thin-surface scattering. Work in view space like the lighting chunks.
+  const scatterLight={value:0};
+  function addScattering(sh,transmission){
+    sh.uniforms.scatterLight=scatterLight;
+    sh.uniforms.scatterDir=skyU.sunDir;
+    sh.uniforms.scatterColor=skyU.sunCol;
+    sh.fragmentShader="uniform float scatterLight;uniform vec3 scatterDir,scatterColor;\n"+sh.fragmentShader
+      .replace("#include <lights_fragment_end>",`
+        #include <lights_fragment_end>
+        vec3 lightView=mat3(viewMatrix)*scatterDir;
+        float wrap=smoothstep(-.38,.85,-dot(normal,lightView));
+        float through=max(0.,-dot(normalize(vViewPosition),lightView));
+        float scatter=wrap*.38+through*through*(.28+.34*wrap);
+        reflectedLight.directDiffuse+=diffuseColor.rgb*scatterColor*scatterLight*scatter*${transmission};`);
+  }
+  M.skin.onBeforeCompile=sh=>addScattering(sh,"vec3(.28,.094,.055)");
+  M.bush.onBeforeCompile=sh=>addScattering(sh,"vec3(.38,.48,.16)");
+  M.needle=new THREE.MeshStandardMaterial({roughness:.88,metalness:0,map:needleTex,alphaTest:.335,side:THREE.DoubleSide});
   M.needle.onBeforeCompile=sh=>{
     sh.uniforms.uTime=windU.uTime; sh.uniforms.uWind=windU.uWind;
     sh.uniforms.uSunDir=foliageU.uSunDir; sh.uniforms.uSunCol=foliageU.uSunCol; sh.uniforms.uSunVis=foliageU.uSunVis;sh.uniforms.snowK=TU.uWinter;
@@ -9420,7 +9437,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     }
     return mergeSimpleGeos(parts);
   })();
-    const oakMat=new THREE.MeshLambertMaterial({map:twigAtlas(false),side:THREE.DoubleSide,alphaTest:.43});
+    const oakMat=new THREE.MeshStandardMaterial({roughness:.88,metalness:0,map:twigAtlas(false),side:THREE.DoubleSide,alphaTest:.43});
   oakMat.onBeforeCompile=sh=>{
     M.leaves.onBeforeCompile(sh);
     sh.fragmentShader=sh.fragmentShader.replace('#include <normal_fragment_begin>','#include <normal_fragment_begin>\nnormal=normalize(vNormal);');
@@ -9447,6 +9464,18 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         #endif`);
       sh.fragmentShader="varying vec3 surfaceTint;\n"+sh.fragmentShader.replace("#include <color_fragment>",
         "#include <color_fragment>\ndiffuseColor.rgb*=surfaceTint;");
+      if(rock){
+        const layered=THREE.ShaderChunk.normal_fragment_maps.replace("mapN.xy *= normalScale;",`
+          vec2 detailUV=vec2(-vNormalMapUv.y,vNormalMapUv.x)*4.37;
+          vec2 dx=dFdx(detailUV),dy=dFdy(detailUV);
+          float closeUp=1.-smoothstep(3.,16.,length(vViewPosition));
+          if(closeUp>0.){
+            vec2 fine=textureGrad(normalMap,detailUV,dx,dy).xy*2.-1.;
+            mapN.xy+=vec2(fine.y,-fine.x)*(.34*closeUp);
+          }
+          mapN.xy *= normalScale;`);
+        sh.fragmentShader=sh.fragmentShader.replace("#include <normal_fragment_maps>",layered);
+      }
     };
     mat.customProgramCacheKey=()=>rock?"stonePatina":"barkPatina";
   }
@@ -9762,13 +9791,16 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   };
   const soilSpan=2*Math.ceil(RADIUS+16);
   const terrainMat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.99,metalness:0}); terrainMatRef=terrainMat;
+  const surfaceNoise=`
+      float mHash(vec2 p){ vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+      float mNoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(mHash(i),mHash(i+vec2(1,0)),f.x),mix(mHash(i+vec2(0,1)),mHash(i+vec2(1,1)),f.x),f.y); }
+  `;
   terrainMat.onBeforeCompile=sh=>{
     Object.assign(sh.uniforms,TU);
     sh.vertexShader="attribute vec3 splat;attribute float fShade;varying vec3 vSplat;varying vec3 vWPos;varying vec3 vWNorm;varying vec2 vWUv;varying float vAlt;varying float vShade;\n"+sh.vertexShader
       .replace("#include <begin_vertex>","#include <begin_vertex>\nvSplat=splat;vWPos=position;vWNorm=normal;vWUv=position.xz;vAlt=position.y;vShade=fShade;");
     sh.fragmentShader=`uniform sampler2D tSoil,tGN,tRN,tMN,tSN,tGO,tMO,tG,tR,tM,tS,tCaustics;uniform float uTexOn,uCaustTexOn,uWinter,uRT,uRain,uTime;uniform vec3 uSunDir,uSunCol;varying vec3 vSplat;varying vec3 vWPos;varying vec3 vWNorm;varying vec2 vWUv;varying float vAlt;varying float vShade;
-      float mHash(vec2 p){ vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
-      float mNoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f); return mix(mix(mHash(i),mHash(i+vec2(1,0)),f.x),mix(mHash(i+vec2(0,1)),mHash(i+vec2(1,1)),f.x),f.y); }
+      ${surfaceNoise}
       float mFbm(vec2 p){
         float v=0.0, a=0.5;
         mat2 rot=mat2(0.8,-0.6,0.6,0.8);
@@ -9892,9 +9924,12 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
             float snowMask=clamp(max((1.0-cliffRock*0.75)*uWinter, peakSnow*0.88), 0.0, 1.0);
             base=mix(base, sn, snowMask);
           }
-          float orgVar=0.85+0.225*mFbm3(vWUv*0.055);
+          float patchNoise=mFbm3(vWUv*0.055);
+          float orgVar=0.85+0.225*patchNoise;
           float fieldMask=(1.-max(rockW,max(uWinter,mudMask)))*(1.-soilMix*.93);
-          base*=mix(vec3(1.),vec3(.46,.63,.48),fieldMask);
+          vec3 pasture=mix(vec3(.33,.54,.46),vec3(.63,.68,.41),
+                           smoothstep(.23,.76,patchNoise+.18*(litter-.5)));
+          base*=mix(vec3(1.),pasture,fieldMask);
           // Stable grass variation on slopes beyond the last silhouettes.
           if(fieldMask>0. && camDistT>3. && camDistT<175.){
             float tuft=mNoise(vWUv*1.48+2.7*orgVar);
@@ -9955,7 +9990,10 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
             if(_rockMaskGlobal>0.)nn=mix(nn,mat2(.8,.6,-.6,.8)*(textureGrad(tRN,stoneUV,sx,sy).rg-.5)+.5,_rockMaskGlobal);
             if(uWinter>0.)nn=mix(nn,textureGrad(tSN,uv*.4,gx*.4,gy*.4).rg,uWinter);
             vec2 nd=(nn*2.-1.)*strength;
-            normal=normalize(normal+mat3(viewMatrix)*vec3(nd.x,0.,nd.y)*mix(.82,.97,uRT));
+            // Project the height gradient onto the sloped surface before lighting.
+            vec3 relief=mat3(viewMatrix)*vec3(nd.x,0.,nd.y);
+            relief-=normal*dot(normal,relief);
+            normal=normalize(normal+relief*mix(.82,.97,uRT));
           }else normal=normalize(normal);
           }`)
       .replace("#include <roughnessmap_fragment>",`
@@ -10493,6 +10531,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     const reedMat=new THREE.MeshStandardMaterial({color:0xdce8b8, roughness:0.84, metalness:0, side:THREE.DoubleSide});
     applyPBR(reedMat,"reed_blades",[0.4,1.0],0xdce8b8,0.95,{strength:2.0,rMin:.74,rMax:.94});
     reedMat.onBeforeCompile=sh=>{
+      addScattering(sh,"vec3(.52,.54,.19)*vRdY");
       sh.uniforms.uTime=TU.uTime;
       sh.vertexShader="uniform float uTime;varying float vRdY;\n"+sh.vertexShader.replace("#include <begin_vertex>",`
         #include <begin_vertex>
@@ -12063,7 +12102,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   applyPBR(matDarkTimber, "dark_timber", [1,1], 0xdac3a7, 1.05, {strength:2.6,rMin:.66,rMax:.94});
   const matRoofShingle = new THREE.MeshStandardMaterial({color:0xffffff, roughness:.90, metalness:.05});
   applyPBR(matRoofShingle, "roof_shingle", [2.4,2.4], 0xffffff, 1.55, {strength:2.8,rMin:.68,rMax:.95});
-  const matWarmGlass = new THREE.MeshStandardMaterial({color:0xa4bed2, emissive:0x000000, emissiveIntensity:0, roughness:.12, metalness:.15, transparent:true, opacity:.24, depthWrite:false});
+  const matWarmGlass = new THREE.MeshStandardMaterial({color:0xa4bed2, emissive:0x000000, emissiveIntensity:0, roughness:.12, metalness:0, transparent:true, opacity:.24, depthWrite:false});
   applyPBR(matWarmGlass,"weathered_glass",[1.2,1.2],0xa4bed2,0.28,{strength:1.0,rMin:.08,rMax:.24});
   const UP_AXIS=new THREE.Vector3(0,1,0);
   const towerBeam=(ax,ay,az,bx,by,bz,thick,mat=M.trunk)=>{
@@ -12667,7 +12706,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       mesh(boxGeoWorldUV(.52,.18,.18,1.0), M.trunk, cabinGroup).position.set(cx+(cx<0?-.14:.14), ly, cz);
     }
   }
-  const winGlowMat=new THREE.MeshStandardMaterial({color:0xffd896, emissive:0xff9c38, emissiveIntensity:0.85, roughness:0.25, metalness:0.15});
+  const winGlowMat=new THREE.MeshStandardMaterial({color:0xffd896, emissive:0xff9c38, emissiveIntensity:0.85, roughness:0.25, metalness:0, transparent:true, opacity:.75, depthWrite:false});
   applyPBR(winGlowMat,"weathered_glass",[1.2,1.2],0xffd896,0.30,{strength:1.0,rMin:.14,rMax:.34});
   for(const wz of [-0.6,1.2]){
     for(const side of [-1,1]){
@@ -12853,8 +12892,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   matBunkerConcrete.onBeforeCompile=sh=>{
     sh.vertexShader="varying vec3 vRoom;\n"+sh.vertexShader.replace("#include <begin_vertex>",
       "#include <begin_vertex>\nvRoom=position;");
-    sh.fragmentShader="varying vec3 vRoom;\n"+sh.fragmentShader.replace("#include <roughnessmap_fragment>",`
+    sh.fragmentShader=surfaceNoise+"varying vec3 vRoom;\n"+sh.fragmentShader.replace("#include <roughnessmap_fragment>",`
       #include <roughnessmap_fragment>
+      vec2 slab=vRoom.xz+vRoom.y*vec2(.61,-.82);
+      float wear=mNoise(slab*.63)*.68+mNoise(slab*3.74)*.32;
+      diffuseColor.rgb*=mix(vec3(.69,.72,.67),vec3(1.14,1.08,1.),smoothstep(.19,.79,wear));
+      roughnessFactor=clamp(roughnessFactor+.18*(wear-.5),.42,1.);
       vec2 wallGap=vec2(5.375,4.375)-abs(vRoom.xz);
       float joint=length(vec2(min(wallGap.x,wallGap.y),vRoom.y));
       float damp=1.-smoothstep(.02,.32+diffuseColor.g*.65,joint);
@@ -12901,7 +12944,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   const matTailFin = new THREE.MeshStandardMaterial({color:0xe86820, roughness:0.48, metalness:0.30});
   applyPBR(matTailFin,"painted_aircraft",[1.5,1.5],0xe86820,0.95,{strength:2.0,rMin:.34,rMax:.64});
   const matPlaneStripe = M.flag;
-  const matWreckGlass = new THREE.MeshStandardMaterial({color:0x82a4be, roughness:0.14, metalness:0.62, transparent:true, opacity:0.68});
+  const matWreckGlass = new THREE.MeshStandardMaterial({color:0x82a4be, roughness:0.14, metalness:0, transparent:true, opacity:0.68, depthWrite:false});
   applyPBR(matWreckGlass,"weathered_glass",[1.5,1.5],0x82a4be,0.45,{strength:1.4,rMin:.10,rMax:.28});
   /* Charred crash furrow conforming smoothly to shoreline terrain slope */
   {
@@ -14250,8 +14293,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     sgGeo.setAttribute("normal",new THREE.Float32BufferAttribute(sgN,3));
     sgGeo.setAttribute("aBladeY",new THREE.Float32BufferAttribute(sgH,1));
     sgGeo.setIndex(sgI);
-    const shortGrassMat=new THREE.MeshLambertMaterial({color:0xffffff,side:THREE.DoubleSide});
+    const shortGrassMat=new THREE.MeshStandardMaterial({roughness:.88,metalness:0,color:0xffffff,side:THREE.DoubleSide});
     shortGrassMat.onBeforeCompile=sh=>{
+      addScattering(sh,"vec3(.58,.54,.21)*vBladeY*(1.-uWinter)");
       sh.uniforms.uTime=grassU.uTime; sh.uniforms.uPlayerPos=grassU.uPlayerPos; sh.uniforms.uPetPos=grassU.uPetPos; sh.uniforms.uWinter=grassU.uWinter;
       sh.vertexShader="attribute float aReach;attribute float aBladeY;varying float vBladeY;uniform float uTime,uWinter;uniform vec3 uPlayerPos;uniform vec4 uPetPos;\n"+sh.vertexShader.replace("#include <begin_vertex>",
         `#include <begin_vertex>
@@ -17071,7 +17115,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       mesh(new THREE.TubeGeometry(tpBowCurve,22,.012,8,false),M.wood,tpBow);
       const tGrip=mesh(new THREE.CylinderGeometry(.016,.016,.11,8),M.hide,tpBow);
       tGrip.position.set(0,0,0);
-      const strMat=new THREE.MeshBasicMaterial({color:0xcbbda0});
+      const strMat=M.hempRope;
       const strGeoUnit=new THREE.CylinderGeometry(.0022,.0022,1,5);
       const tStrTop=new THREE.Mesh(strGeoUnit,strMat);
       const tStrBot=new THREE.Mesh(strGeoUnit,strMat);
@@ -17103,7 +17147,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const idleRig=new THREE.Group(); tpRod.add(idleRig);
       const bobD=mesh(new THREE.SphereGeometry(.026,8,6),M.bobRed,idleRig,false);
       bobD.position.set(0,1.18,.08);
-      mesh(new THREE.CylinderGeometry(.002,.002,.38,4),new THREE.MeshBasicMaterial({color:0xe8e0cc}),idleRig,false).position.set(0,1.36,.04);
+      mesh(new THREE.CylinderGeometry(.002,.002,.38,4),M.hempRope,idleRig,false).position.set(0,1.36,.04);
       tpRod.userData.tip=rodTip; tpRod.userData.idleRig=idleRig;
       const tpFlash=makeFlashlight3D(); tpFlash.position.set(0,.02,0);
       const tpDismantle=makeDismantleTool3D(1);
@@ -17408,7 +17452,123 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
     };
   })();
+  // One atlas and draw for all temporary terrain marks. A subdivided patch
+  // samples the visible terrain triangles, including across cell boundaries.
+  const groundMarks=(()=>{
+    const capacity=lowMobile?24:48, divisions=4, stride=divisions+1, verts=stride*stride;
+    const atlas=document.createElement("canvas");
+    atlas.width=384;atlas.height=128;
+    const ctx=atlas.getContext("2d"),rand=seededRandom(91327);
+    ctx.fillStyle="#fff";
+    function oval(x,y,a,b,angle=0){
+      ctx.beginPath();ctx.ellipse(x,y,a,b,angle,0,Math.PI*2);ctx.fill();
+    }
+    // Heel, sole and recessed tread.
+    oval(64,97,29,22);oval(61,45,33,36,-.14);
+    ctx.globalCompositeOperation="destination-out";
+    for(let y=21;y<116;y+=12){
+      ctx.beginPath();ctx.moveTo(24,y-7);ctx.lineTo(64,y+4);ctx.lineTo(104,y-7);
+      ctx.lineWidth=4;ctx.stroke();
+    }
+    ctx.fillRect(61,12,5,62);
+    ctx.globalCompositeOperation="source-over";
+    // Disturbed soil and an irregular stain, each with a clear gutter.
+    for(const x of [192,320]){
+      oval(x,64,x===192?13:28,x===192?24:21);
+      for(let i=0;i<58;i++){
+        const a=rand()*Math.PI*2,r=rand()*48,s=(1-r/55)*(x===192?4:11);
+        oval(x+Math.cos(a)*r,64+Math.sin(a)*r,s*1.5,s*.78,a);
+      }
+    }
+    const geo=new THREE.BufferGeometry(),indices=[];
+    function field(name,size){
+      const data=new THREE.BufferAttribute(new Float32Array(capacity*verts*size),size);
+      geo.setAttribute(name,data.setUsage(THREE.DynamicDrawUsage));
+      return data;
+    }
+    // stamp stores expiry, strength and the stain color weight per vertex.
+    const points=field("position",3),coords=field("uv",2),stamp=field("stamp",3);
+    for(let k=0;k<capacity;k++)for(let j=0;j<divisions;j++)for(let i=0;i<divisions;i++){
+      const a=k*verts+j*stride+i,b=a+stride;
+      indices.push(a,b,a+1,b,b+1,a+1);
+    }
+    geo.setIndex(indices);
+    const clock={value:0};
+    const mat=new THREE.ShaderMaterial({
+      uniforms:{atlas:{value:new THREE.CanvasTexture(atlas)},clock},
+      transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-2,
+      blending:THREE.MultiplyBlending,premultipliedAlpha:true,
+      vertexShader:`
+        uniform float clock;
+        attribute vec3 stamp;
+        varying vec2 markUV;
+        varying vec3 tint;
+        void main(){
+          vec4 p=modelViewMatrix*vec4(position,1.);
+          float strength=stamp.y*smoothstep(0.,5.,stamp.x-clock)*(1.-smoothstep(18.,36.,-p.z));
+          markUV=uv;
+          tint=mix(vec3(.84,.86,.89),vec3(.23,.96,.94),stamp.z)*strength;
+          gl_Position=strength>0.?projectionMatrix*p:vec4(2.,2.,2.,1.);
+        }`,
+      fragmentShader:`
+        uniform sampler2D atlas;
+        varying vec2 markUV;
+        varying vec3 tint;
+        void main(){
+          gl_FragColor=vec4(1.-tint*texture2D(atlas,markUV).a,1.);
+        }`
+    });
+    const batch=new THREE.Mesh(geo,mat);
+    batch.name="Terrain marks";batch.visible=false;batch.frustumCulled=false;
+    scene.add(batch);
+    let cursor=0,count=0,expiry=0,foot=1;
+    function place(kind,x,z,width,length,angle,opacity,mirror=1){
+      if(S.inBunker||surfaceY(x,z)<lake.position.y+.04||cabinFloorAt(x,z)>-900)return;
+      const first=cursor*verts,c=Math.cos(angle),s=Math.sin(angle);
+      const until=clock.value+(kind===0?18:28);
+      for(let j=0;j<stride;j++)for(let i=0;i<stride;i++){
+        const n=first+j*stride+i,u=i/divisions,v=j/divisions;
+        const dx=(u-.5)*width,dz=(v-.5)*length;
+        const wx=x+c*dx-s*dz,wz=z+s*dx+c*dz;
+        points.setXYZ(n,wx,surfaceY(wx,wz)+.004,wz);
+        coords.setXY(n,(kind+(mirror>0?u:1-u))/3,1-v);
+        stamp.setXYZ(n,until,opacity,kind===2?1:0);
+      }
+      points.needsUpdate=coords.needsUpdate=stamp.needsUpdate=true;
+      cursor=(cursor+1)%capacity;
+      count=Math.min(count+1,capacity);
+      geo.setDrawRange(0,count*divisions*divisions*6);
+      expiry=Math.max(expiry,until);
+      batch.visible=true;
+    }
+    function clear(){
+      batch.visible=false;
+      cursor=count=expiry=clock.value=0;foot=1;
+    }
+    return {
+      clear,
+      update(dt){
+        if(!count)return;
+        clock.value+=dt*(1+S.rain*1.6);
+        if(clock.value>=expiry)clear();
+        else batch.visible=!S.inBunker;
+      },
+      step(dx,dz){
+        if(Math.abs(S.py-playerGroundY(S.px,S.pz))>.1)return;
+        foot=-foot;
+        const angle=Math.atan2(dx,-dz),offset=.105*foot;
+        const opacity=S.winter ? .54 : S.py<1.3 ? .69 : .32+.22*S.rain;
+        place(0,S.px+Math.cos(angle)*offset,S.pz+Math.sin(angle)*offset,.24,.36,angle+foot*.09,opacity,foot);
+      },
+      impact(x,z){place(1,x,z,.32,.32,rand()*6.28,.82);},
+      stain(x,y,z){
+        if(Math.abs(y-surfaceY(x,z))<2.4)place(2,x,z,.55,.44,rand()*6.28,.84);
+      }
+    };
+  })();
+
   function spawnBlood(x,y,z,cnt=14){
+    groundMarks.stain(x,y,z);
     for(let i=0;i<cnt;i++){
       const a=Math.random()*Math.PI*2, sp=.8+Math.random()*2.4;
       bloodPS.spawn(x+(Math.random()-.5)*.2,y+(Math.random()-.5)*.2,z+(Math.random()-.5)*.2,Math.cos(a)*sp,1.2+Math.random()*2.0,Math.sin(a)*sp,.55+Math.random()*.65);
@@ -18881,7 +19041,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   const bowM=new THREE.Group();
   const bowArrowGrp=new THREE.Group();
   const bowArrowTip=new THREE.Mesh(new THREE.ConeGeometry(.018,.07,5),M.steel);
-  const bowStr=new THREE.Mesh(new THREE.BoxGeometry(.006,.64,.006),new THREE.MeshBasicMaterial({color:0xe0ddc8}));
+  const bowStr=new THREE.Mesh(new THREE.BoxGeometry(.006,.64,.006),M.hempRope);
   {
     /* Mânerul de lemn al arcului stă exact la (0,0,0) în palma stângă; coarda e în spate la x=-0.32 */
     const arc=new THREE.Mesh(new THREE.TorusGeometry(.32,.016,7,22,Math.PI),M.wood); arc.rotation.z=-Math.PI/2; arc.position.set(-.32,0,0);
@@ -18997,7 +19157,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     matWoodBow.roughness = 0.78;
     const matShaft = new THREE.MeshStandardMaterial({color:0xdcb882, roughness:0.72, metalness:0.02});
     applyPBR(matShaft,"wood",[1,2],0xdcb882,1.0,{strength:2.2,rMin:.66,rMax:.92});
-    const matString = new THREE.MeshBasicMaterial({color:0xdcd5be});
+    const matString = M.hempRope;
 
     /* Bow group: origin = grip center in left hand, tilted diagonally (~29 deg clockwise like classic 1PS archery) */
     const bowRoot = new THREE.Group();
@@ -24810,7 +24970,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         ar.m.quaternion.setFromUnitVectors(UP,ar.v.clone().normalize());
         const p=ar.m.position;
         if(Math.hypot(p.x,p.z)>RADIUS+10){ vanish=true; break; }
-        if(p.y<heightAt(p.x,p.z)+.06){ stuck=true; break; }
+        if(p.y<heightAt(p.x,p.z)+.06){ groundMarks.impact(p.x,p.z); stuck=true; break; }
         if(ar.kind==="arrow"&&hitsHorn(p)){
           warHorn.visible=false;vanish=true;Aud.chop();hitMark();
           sparks.burst(p.x,p.y,p.z,24);say("War horn destroyed. The citadel can no longer sound the alarm.",3500);
@@ -27133,6 +27293,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     const _sunVisW=clamp(smooth(0.0,0.22,e)*sunCloudVis,0,1);
     foliageU.uSunVis.value=_sunVisW;
+    scatterLight.value=S.inBunker?0:Math.min(1,sun.intensity*.26);
     waterU.uTime.value=now/1000;
     waterU.uWind.value=1.0+S.rain*1.35+cloudBlock*0.45+(S.winter?.35:0);
     waterU.uRain.value=S.winter?0:S.rain;
@@ -28890,6 +29051,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     S.stats.played=(S.stats.played||0)+Math.max(0,realDt);
     if(S.deathPending)return;if(S.hp<=0&&!ended&&!godMode){loseLife();return;}
     elapsed+=dt;trailBudget=3;
+    groundMarks.update(dt);
     if(!devFreezeTime) S.time+=dt;
     for(const a of animals){
       if(a.poisonT>0)tickVenom(a,realDt);
@@ -29248,7 +29410,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(stepT>=1){
           stepT-=1;
           if(swimming) Aud.swimStroke(canRun);
-          else Aud.step(!S.inBunker&&(inWater||heightAt(S.px,S.pz)<.8),S.winter,S.climbed||S.inBunker);
+          else {
+            Aud.step(!S.inBunker&&(inWater||heightAt(S.px,S.pz)<.8),S.winter,S.climbed||S.inBunker);
+            if(!S.climbed&&!S.inBunker&&!inWater)groundMarks.step(S.px-ox,S.pz-oz);
+          }
         }
       }else stepT=0;
     }else stepT=0;
@@ -30712,6 +30877,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
   }
   function resetWorld(){
+    groundMarks.clear();
     releaseInputs();
     saveFailed=false;
     stopFishing();
@@ -31221,7 +31387,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 1.7</small>`;
+      <small class="menu-version">Version: Beta 1.8</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
