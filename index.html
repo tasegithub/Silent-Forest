@@ -6737,6 +6737,10 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   const activeBaseFov=()=>thirdPerson?settings.fov3p:settings.fov1p;
   if(typeof settings.autoDrs!=="boolean") settings.autoDrs=coarse;
   settings.showFps=!!settings.showFps;
+  settings.waterTransparency=clamp(safeNumber(settings.waterTransparency,.7),0,1);
+  settings.waveAmplitude=clamp(safeNumber(settings.waveAmplitude,1),0,2);
+  settings.reflectionStrength=clamp(safeNumber(settings.reflectionStrength,.85),0,1);
+  settings.halfReflections=settings.halfReflections===true;
   settings.wins=Math.max(0,Math.floor(safeNumber(settings.wins,0)));
   settings.best=Math.max(0,Math.floor(safeNumber(settings.best,0)));
   const saveSettings=()=>{ try{localStorage.setItem(SET_KEY,JSON.stringify(settings));}catch(e){} };
@@ -9853,7 +9857,24 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   terrainGeo.setAttribute("splat", new THREE.Float32BufferAttribute(splat,3));
   terrainGeo.setAttribute("fShade", new THREE.Float32BufferAttribute(fShade,1));
 
+  // Unit direction, wave number (rad/m), fraction of total amplitude.
+  // Both the swimmer and the shaders use this spectrum and deep-water dispersion.
+  const waves=[
+    new THREE.Vector4(.8,.6,2*Math.PI/17,.43),
+    new THREE.Vector4(-.28,.96,2*Math.PI/11,.29),
+    new THREE.Vector4(.96,-.28,2*Math.PI/7.5,.18),
+    new THREE.Vector4(-.6,-.8,2*Math.PI/5.6,.10)
+  ];
+  const waveLimit=.30, steepness=.85;
+  const waveGLSL=`
+    uniform vec4 uWaves[${waves.length}];
+    uniform float uAmplitude;
+    float phaseAt(vec4 w,vec2 p){
+      return w.z*dot(w.xy,p)-sqrt(9.81*w.z)*uTime;
+    }
+  `;
   const TU={
+    uWaves:{value:waves},uAmplitude:{value:0},uSunVis:foliageU.uSunVis,
     tSoil:{value:null},tGN:{value:null},tRN:{value:null},tMN:{value:null},tSN:{value:null},tGO:{value:null},tMO:{value:null},tG:{value:null},tR:{value:null},tM:{value:null},tS:{value:null},tCaustics:{value:null},
     uTexOn:{value:0},uCaustTexOn:{value:0},uWinter:{value:0},uRT:{value:0},uRain:{value:0},uTime:{value:0},
     uSunDir:{value:new THREE.Vector3(0.5,0.5,0.3)},uSunCol:{value:new THREE.Color(0xffe6b7)}
@@ -9868,7 +9889,9 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     Object.assign(sh.uniforms,TU);
     sh.vertexShader="attribute vec3 splat;attribute float fShade;varying vec3 vSplat;varying vec3 vWPos;varying vec3 vWNorm;varying vec2 vWUv;varying float vAlt;varying float vShade;\n"+sh.vertexShader
       .replace("#include <begin_vertex>","#include <begin_vertex>\nvSplat=splat;vWPos=position;vWNorm=normal;vWUv=position.xz;vAlt=position.y;vShade=fShade;");
-    sh.fragmentShader=`uniform sampler2D tSoil,tGN,tRN,tMN,tSN,tGO,tMO,tG,tR,tM,tS,tCaustics;uniform float uTexOn,uCaustTexOn,uWinter,uRT,uRain,uTime;uniform vec3 uSunDir,uSunCol;varying vec3 vSplat;varying vec3 vWPos;varying vec3 vWNorm;varying vec2 vWUv;varying float vAlt;varying float vShade;
+    sh.fragmentShader=`uniform sampler2D tSoil,tGN,tRN,tMN,tSN,tGO,tMO,tG,tR,tM,tS,tCaustics;uniform float uTexOn,uCaustTexOn,uWinter,uRT,uRain,uTime,uSunVis;uniform vec3 uSunDir,uSunCol;
+      ${waveGLSL}
+      varying vec3 vSplat;varying vec3 vWPos;varying vec3 vWNorm;varying vec2 vWUv;varying float vAlt;varying float vShade;
       ${surfaceNoise}
       float mFbm(vec2 p){
         float v=0.0, a=0.5;
@@ -10025,25 +10048,34 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
             _rainWetDark=mix(1.0, 0.72, _rWet);
             base*=_rainWetDark;
           }
-          if(vAlt<0.0 && uWinter<0.5){
-            float caust=0.0;
-            if(uCaustTexOn>0.5){
-              vec2 cA=vWUv*0.11+vec2(uTime*0.022,-uTime*0.016);
-              vec2 cB=vWUv*0.14+vec2(-uTime*0.018,uTime*0.021);
-              float a=texture2D(tCaustics,cA).r;
-              caust=min(a,texture2D(tCaustics,cB).r)*1.6+a*0.22;
-            } else {
-              vec2 cUv=vWUv*0.85;
-              float cw1=sin(cUv.x*1.7+uTime*1.35+sin(cUv.y*1.3-uTime*0.9));
-              float cw2=sin(cUv.y*1.9-uTime*1.15+cos(cUv.x*1.5+uTime*0.8));
-              caust=pow(clamp((cw1+cw2)*0.25+0.5,0.0,1.0), 4.0);
-            }
-            float cMask=smoothstep(0.0,-0.38,vAlt)*smoothstep(-7.5,-0.8,vAlt);
-            base+=uSunCol*caust*cMask*0.36;
-          }
           vec2 orm=mix(texture2D(tGO,uvHi).rg,texture2D(tMO,uvHi*.92).rg,_mudMaskGlobal);
           diffuseColor.rgb=base*mix(.56,1.05,orm.r);surfaceR=mix(.73+.23*orm.g,.82,rockW);
-        } else { diffuseColor.rgb*=vColor.rgb; }`)
+        } else { diffuseColor.rgb*=vColor.rgb; }
+        // Trace from the lake bed toward the sun through the mean water plane.
+        // The two longest waves bend the light pattern as their crests pass.
+        float depth=-vAlt;
+        if(depth>0. && depth<4.8 && uSunVis>.01 && uWinter<1. && uAmplitude>0.){
+          vec3 ray=refract(-normalize(uSunDir),vec3(0.,1.,0.),1./1.333);
+          vec2 entry=vWPos.xz+depth*ray.xz/ray.y;
+          vec2 slope=vec2(0.);
+          for(int i=0;i<2;i++){
+            vec4 w=uWaves[i];
+            slope+=w.xy*w.z*w.w*cos(phaseAt(w,entry));
+          }
+          vec2 uv=(entry-depth*uAmplitude*slope*1.8)*.12;
+          float caust;
+          if(uCaustTexOn>.5){
+            float a=texture2D(tCaustics,uv+uTime*vec2(.015,-.012)).r;
+            float b=texture2D(tCaustics,mat2(1.,.68,-.68,1.)*uv+uTime*vec2(-.009,.016)).r;
+            caust=.36*(a+b)+1.3*a*b;
+          }else{
+            vec2 q=uv*36.;
+            caust=pow(.5+.25*(sin(q.x+sin(q.y+uTime))+cos(q.y-uTime)),5.);
+          }
+          float mask=smoothstep(.025,.25,depth)*(1.-smoothstep(.85,4.8,depth));
+          mask*=uSunVis*(1.-uWinter)*smoothstep(0.,.11,uAmplitude);
+          diffuseColor.rgb+=uSunCol*caust*mask*.48;
+        }`)
       .replace("#include <normal_fragment_maps>",`
         #include <normal_fragment_maps>
         if(uTexOn>.5){
@@ -10169,7 +10201,10 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     waterRipples[waterRippleIdx].set(x, z, 0.0, strength);
     waterRippleIdx=(waterRippleIdx+1)%waterRipples.length;
   }
-  const waterU={uReflect:{value:0},uMirrorVP:{value:new THREE.Matrix4()},tMirror:{value:null},
+  const waterU={
+    uWaves:TU.uWaves,uAmplitude:TU.uAmplitude,
+    uTransparency:{value:settings.waterTransparency},uStrength:{value:settings.reflectionStrength},
+    uReflect:{value:0},uMirrorVP:{value:new THREE.Matrix4()},tMirror:{value:null},
     uTime:{value:0},
     uWind:{value:1.0},
     uRain:{value:0.0},
@@ -10190,49 +10225,51 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     uCloudCov:{value:0.35},
     uPostOn:{value:1.0},
     uWaterNorm:{value:waterNormal},
-    tCaustics:{value:null},
-    uCaustTexOn:{value:0.0},
     uRipples:{value:waterRipples}
   };
   const waterMat = new THREE.ShaderMaterial({
     uniforms:waterU, transparent:true, side:THREE.DoubleSide, depthWrite:true,
     vertexShader:`
       attribute float aDepth;
-      uniform float uTime, uWind;
-      varying vec3 vWorld;
-      varying float vDepth;
+      uniform float uTime;
+      ${waveGLSL}
+      varying vec3 vWorld,vWaveNormal;
+      varying float vDepth,vCrest;
       void main(){
-        vec4 wp=modelMatrix*vec4(position,1.0);
-        float shallowAtt=smoothstep(0.0, 0.85, aDepth);
-        float wAmp=(0.045+0.055*clamp(uWind-1.0,0.0,1.5))*shallowAtt;
-        float w1=sin(wp.x*0.32+uTime*1.55+wp.z*0.18)*wAmp;
-        float w2=cos(wp.z*0.41-uTime*1.25+wp.x*0.14)*wAmp*0.75;
-        float w3=sin((wp.x-wp.z)*0.22+uTime*2.1)*wAmp*0.45;
-        wp.y+=w1+w2+w3;
-        vWorld=wp.xyz;
-        vDepth=aDepth;
-        gl_Position=projectionMatrix*viewMatrix*wp;
+        vec3 p=position;
+        vec3 dx=vec3(1.,0.,0.), dz=vec3(0.,0.,1.);
+        float amp=uAmplitude*smoothstep(0.,.85,aDepth);
+        float compression=0.;
+        for(int i=0;i<${waves.length};i++){
+          vec4 w=uWaves[i];
+          float phase=phaseAt(w,position.xz);
+          float s=sin(phase)*amp*w.w, c=cos(phase)*amp*w.w;
+          p.xz+=${steepness}*c*w.xy;
+          p.y+=s;
+          // Differentiate horizontal and vertical displacement along both axes.
+          vec2 h=-${steepness}*s*w.xy;
+          vec3 derivative=vec3(h.x,c,h.y)*w.z;
+          dx+=derivative*w.x;
+          dz+=derivative*w.y;
+          compression+=${steepness}*w.z*s;
+        }
+        vWaveNormal=cross(dz,dx);
+        vCrest=compression;
+        vWorld=(modelMatrix*vec4(p,1.)).xyz;
+        vDepth=aDepth+p.y;
+        gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
       }`,
     fragmentShader:`
       precision highp float;
-      uniform float uTime, uWind, uRain, uWinter, uSunVis, uMoonVis, uFireInt, uFogDen, uRT, uCloudCov, uPostOn, uCaustTexOn;
+      uniform float uTime, uWind, uRain, uWinter, uSunVis, uMoonVis, uFireInt, uFogDen, uRT, uCloudCov, uPostOn;
       uniform vec3 uSunDir, uMoonDir, uMoonCol, uFirePos, uSunCol, uSkyTop, uSkyBot, uFogCol;
-      uniform sampler2D uWaterNorm,tCaustics,tMirror;uniform float uReflect;uniform mat4 uMirrorVP;
+      uniform sampler2D uWaterNorm,tMirror;
+      uniform float uReflect,uTransparency,uStrength;
+      uniform mat4 uMirrorVP;
       uniform vec4 uRipples[6];
-      varying vec3 vWorld;
-      varying float vDepth;
+      varying vec3 vWorld,vWaveNormal;
+      varying float vDepth,vCrest;
       float hash21(vec2 p){ vec3 p3=fract(vec3(p.xyx)*0.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
-      /* Single-pass analytical Gerstner wave derivatives (replaces 3x finite-difference loops) */
-      vec2 waveGrad(vec2 p, float t){
-        vec2 g=vec2(0.0);
-        vec2 q=p*0.42;
-        vec2 d1=vec2(1.93,0.74); g+=d1*cos(dot(q,d1)+t*1.55)*0.34;
-        vec2 d2=vec2(-0.88,2.14); g+=d2*cos(dot(q,d2)-t*1.32+0.9)*0.28;
-        vec2 d3=vec2(2.61,-1.83); g+=d3*cos(dot(q,d3)+t*1.95+2.1)*0.18;
-        vec2 d4=vec2(-2.95,-2.37); g+=d4*cos(dot(q,d4)-t*2.40+3.7)*0.12;
-        vec2 d5=vec2(4.42,3.18); g+=d5*cos(dot(q,d5)+t*2.95+1.3)*0.07;
-        return g*0.42;
-      }
       float rainRings(vec2 p, float t){
         float acc=0.0;
         for(int l=0;l<2;l++){
@@ -10250,9 +10287,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       void main(){
         vec2 p=vWorld.xz;
         float camD=length(cameraPosition-vWorld);
-        float t=uTime*(0.85+uWind*0.35);
-        float amp=0.085+uWind*0.032;
-        vec2 grad=waveGrad(p,t)*amp;
+        vec2 grad=-vWaveNormal.xz/max(.1,vWaveNormal.y);
         float foam=0.0;
         for(int i=0;i<6;i++){
           vec4 rp=uRipples[i];
@@ -10281,7 +10316,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         vec3 N=normalize(vec3(-grad.x, 1.0, -grad.y));
         vec3 V=normalize(cameraPosition-vWorld);
         if(!gl_FrontFacing) N=-N;
-        float NdotV=max(dot(N,V),0.001);
+        float NdotV=clamp(dot(N,V),.001,1.);
         float fresnel=clamp(0.06+0.92*pow(1.0-NdotV,3.8),0.0,0.96);
         vec3 R=reflect(-V,N);
         vec3 skyRef=mix(uSkyBot, uSkyTop, clamp(pow(max(R.y,0.0),0.55),0.0,1.0));
@@ -10330,37 +10365,34 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         vec3 beer=exp(-max(vDepth,0.0)*vec3(0.46,0.20,0.16));
         vec3 shallowBed=vec3(0.09,0.15,0.12);
         vec3 waterBody=mix(deepSummer, shallowBed, beer*.57);
-        float cTex=0.0;
-        if(uCaustTexOn>0.5){
-          vec2 cA=p*0.115+grad*0.9+vec2(tSlow*0.018,-tSlow*0.014);
-          vec2 cB=p*0.148-grad*0.7+vec2(-tSlow*0.015,tSlow*0.019);
-          cTex=texture2D(tCaustics,cA).r*0.6+texture2D(tCaustics,cB).r*0.55;
-        }
-        float shoreWave=sin(vDepth*18.0-uTime*2.3+midTurb*5.0)*0.5+0.5;
-        float shoreMask=(1.-smoothstep(.035,.29,vDepth))*smoothstep(-.02,.06,vDepth)
-          *smoothstep(.34,.8,.52*cTex+.26*shoreWave+.32*macroTurb);
-        foam+=shoreMask*(0.30+0.46*shoreWave+cTex*0.32)*(0.65+0.35*macroTurb)*(1.0-uWinter*0.85);
-        vec3 deepWinter=vec3(0.20,0.31,0.39);
-        vec3 deepCol=mix(waterBody, deepWinter, uWinter);
-        vec3 caustics=vec3(0.0);
-        if(uSunVis>0.05&&uWinter<0.5){
-          float cPeak=uCaustTexOn>0.5 ? cTex*1.15 : pow(clamp(sin(dot(p*1.65+grad*2.4,vec2(1.4,0.9))+t*1.6)*0.5+0.5,0.0,1.0),4.0);
-          caustics=uSunCol*cPeak*(1.0-turb*0.7)*0.24*uSunVis*clamp(NdotV,0.0,1.0)*smoothstep(4.8,0.2,vDepth);
-        }
+        // Break up the moving waterline and compress foam onto the wave fronts.
+        float lace=smoothstep(.44,.65,midTurb+.32*(macroTurb-.5));
+        float shore=1.-smoothstep(.025,.31,vDepth+.045*sin(vDepth*21.+uTime*2.+midTurb*9.));
+        float crest=smoothstep(.025,.085,vCrest);
+        foam+=(.42*shore+.21*crest)*(.16+.84*lace)*(1.-uWinter);
+        vec3 deepCol=mix(waterBody,vec3(.20,.31,.39),uWinter);
         if(uReflect>.5){
-          vec4 h=uMirrorVP*vec4(vWorld,1.);
-          vec2 uv=h.xy/max(.01,h.w)*.5+.5 + N.xz*mix(.035,.009,smoothstep(4.,55.,camD));
+          vec4 h=uMirrorVP*vec4(p.x,0.,p.y,1.);
+          // Resolve distortion along the camera's right and forward axes,
+          // inside the margin reserved by limitMirror.
+          vec2 right=normalize(vec2(viewMatrix[0].x,viewMatrix[2].x));
+          vec2 tilt=vec2(dot(N.xz,right),dot(N.xz,vec2(right.y,-right.x)));
+          vec2 uv=h.xy/max(.01,h.w)*.5+.5+clamp(tilt*mix(.086,.025,smoothstep(4.,55.,camD)),-.028,.028);
           float border=min(min(uv.x,uv.y),min(1.-uv.x,1.-uv.y));
           skyRef=mix(skyRef,texture2D(tMirror,uv).rgb,.92*smoothstep(0.,.055,border));
           fresnel=mix(.09,1.,fresnel)*mix(.78,1.,smoothstep(.02,.85,vDepth));
         }
-        vec3 col=mix(deepCol+caustics, skyRef*(uRT>0.5?0.86:0.76), fresnel*mix(.97,.79,turb))+sunRef*mix(0.95,0.68,turb);
-        col=mix(col, vec3(0.74,0.82,0.84), clamp(foam,0.0,0.68));
-        float fogF=1.0-exp(-pow(camD*uFogDen,2.0));
-        col=mix(col, uFogCol, clamp(fogF,0.0,1.0));
-        float depthFade=smoothstep(0.0, 0.24, max(vDepth, 0.0));
-        float baseAlpha=mix(0.36, 0.97, smoothstep(0.0, 2.2, max(vDepth,0.0))*0.65 + turb*0.35);
-        float alpha=clamp((baseAlpha+fresnel*0.18+foam*0.24)*depthFade, 0.0, 0.992);
+        float reflection=uStrength*fresnel*mix(.97,.79,turb);
+        vec3 col=mix(deepCol,skyRef*(uRT>.5?.86:.76),reflection)+sunRef*uStrength*mix(.95,.68,turb);
+        foam=clamp(foam,0.,.68);
+        col=mix(col,vec3(.74,.82,.84)*(.22+.78*uSunVis),foam);
+        float fogF=1.-exp(-pow(camD*uFogDen,2.));
+        col=mix(col,uFogCol,clamp(fogF,0.,1.));
+        // Transmit the lit floor in the shallows. Grazing reflections and foam
+        // remain visible even at the clearest transparency setting.
+        float transmission=uTransparency*exp(-max(vDepth,0.)*(.44+.42*turb));
+        float alpha=1.-transmission*(1.-reflection)*(1.-foam);
+        alpha*=smoothstep(0.,.075,vDepth);
         gl_FragColor=vec4(col, alpha);
         if(uPostOn<0.5){
           #include <tonemapping_fragment>
@@ -10370,12 +10402,12 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   });
   waterMatRef=waterMat;
   loadNBTexture("water_caustics",{repeat:true,linear:true},ct=>{
-    waterU.tCaustics.value=ct; waterU.uCaustTexOn.value=1.0;
     TU.tCaustics.value=ct; TU.uCaustTexOn.value=1.0;
   });
-  const waterCells=2*Math.ceil((RADIUS+110)/5);
-  const lakeGeo = new THREE.PlaneGeometry(waterCells*5,waterCells*5,waterCells,waterCells);
-  lakeGeo.rotateX(-Math.PI/2);
+  // Subdivide only wet terrain cells. Matching the terrain diagonal keeps the
+  // signed depths at the shoreline accurate without a full-world dense plane.
+  const subdivisions=3, waterStep=terrainStep/subdivisions;
+  const lakeGeo=new THREE.BufferGeometry();
   const waterTiles=new Map(),waterPoint=new THREE.Vector3();
   // Conservative height test along a fan from the eye to a water tile. Cull
   // only if the *lowest* terrain vertex spanning the fan hides even a wave crest.
@@ -10387,7 +10419,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     for(let t=.045;t<.97;t+=.045){
       const x0=Math.floor((p.x+(a.x-p.x)*t+terrainHalf)/terrainStep),x1=Math.ceil((p.x+(b.x-p.x)*t+terrainHalf)/terrainStep);
       const z0=Math.floor((p.z+(a.z-p.z)*t+terrainHalf)/terrainStep),z1=Math.ceil((p.z+(b.z-p.z)*t+terrainHalf)/terrainStep);
-      const ceiling=p.y+(.32-p.y)*t;
+      const ceiling=p.y+(b.y-p.y)*t;
       let hidden=true;
       for(let j=z0;j<=z1&&hidden;j++)for(let i=x0;i<=x1;i++)if(!(pos.getY(j*terrainStride+i)>ceiling)){hidden=false;break;}
       if(hidden)return false;
@@ -10395,27 +10427,52 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     return true;
   }
   {
-    const lp = lakeGeo.attributes.position;
-    const depths = new Float32Array(lp.count);
-    for(let i=0;i<lp.count;i++){
-      depths[i] = clamp(-heightAt(lp.getX(i), lp.getZ(i)), -0.25, 14.0);
+    const points=[],depths=[],vertices=new Map();
+    function vertex(i,j){
+      const key=i+j*(terrainCells*subdivisions+1);
+      if(vertices.has(key))return vertices.get(key);
+      const x=i*waterStep-terrainHalf,z=j*waterStep-terrainHalf;
+      const index=depths.length;
+      points.push(x,0,z);
+      depths.push(-surfaceY(x,z));
+      vertices.set(key,index);
+      return index;
     }
-    lakeGeo.setAttribute("aDepth", new THREE.BufferAttribute(depths, 1));
-    const idxArr = lakeGeo.index.array;
-    const keptIdx = [];
-    for(let i=0;i<idxArr.length;i+=3){
-      const a=idxArr[i], b=idxArr[i+1], c=idxArr[i+2];
-      if(depths[a]>-0.20 || depths[b]>-0.20 || depths[c]>-0.20){
-        keptIdx.push(a,b,c);
-        const key=Math.floor(lp.getX(a)/10)*512+Math.floor(lp.getZ(a)/10);
-        let bounds=waterTiles.get(key);
-        if(!bounds){bounds=new THREE.Box3();waterTiles.set(key,bounds);}
-        for(const n of [a,b,c])bounds.expandByPoint(waterPoint.fromBufferAttribute(lp,n));
-        bounds.min.y=-.32;bounds.max.y=.32;
+    for(let j=0;j<terrainCells;j++)for(let i=0;i<terrainCells;i++){
+      const k=j*terrainStride+i;
+      if(Math.min(pos.getY(k),pos.getY(k+1),pos.getY(k+terrainStride),pos.getY(k+terrainStride+1))>=0)continue;
+      const x=i*terrainStep-terrainHalf,z=j*terrainStep-terrainHalf;
+      const key=Math.floor(x/10)*512+Math.floor(z/10);
+      if(!waterTiles.has(key))waterTiles.set(key,{bounds:new THREE.Box3(),indices:[],visible:true});
+      const {bounds,indices}=waterTiles.get(key);
+      bounds.expandByPoint(waterPoint.set(x,0,z));
+      bounds.expandByPoint(waterPoint.set(x+terrainStep,0,z+terrainStep));
+      for(let v=j*subdivisions;v<(j+1)*subdivisions;v++){
+        for(let u=i*subdivisions;u<(i+1)*subdivisions;u++){
+          const a=vertex(u,v),b=vertex(u,v+1),c=vertex(u+1,v+1),d=vertex(u+1,v);
+          if(Math.max(depths[a],depths[b],depths[d])>0)indices.push(a,b,d);
+          if(Math.max(depths[b],depths[c],depths[d])>0)indices.push(b,c,d);
+        }
       }
     }
-    lakeGeo.setIndex(keptIdx);
+    let count=0;
+    for(const tile of waterTiles.values()){
+      tile.bounds.expandByScalar(waveLimit);
+      tile.indices=new Uint32Array(tile.indices);
+      count+=tile.indices.length;
+    }
+    const indices=new Uint32Array(count);
+    let offset=0;
+    for(const tile of waterTiles.values()){
+      indices.set(tile.indices,offset);
+      offset+=tile.indices.length;
+    }
+    lakeGeo.setAttribute("position",new THREE.Float32BufferAttribute(points,3));
+    lakeGeo.setAttribute("aDepth",new THREE.Float32BufferAttribute(depths,1));
+    lakeGeo.setIndex(new THREE.BufferAttribute(indices,1).setUsage(THREE.DynamicDrawUsage));
+    lakeGeo.setDrawRange(0,count);
     lakeGeo.computeBoundingSphere();
+    lakeGeo.boundingSphere.radius+=waveLimit;
   }
   const lake = mesh(lakeGeo, waterMat, scene, false);
   lake.position.set(0,0,0);
@@ -10426,31 +10483,70 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     // Match the visible terrain triangles in water and blend back to dry-land footing.
     return h>=.5?h:h+(surfaceY(x,z)-h)*smooth(.5,0,h);
   }
-  function waveVertexY(i){
-    const {position,aDepth}=lakeGeo.attributes;
-    const x=position.getX(i),z=position.getZ(i),t=waterU.uTime.value;
-    const amp=(.045+.055*clamp(waterU.uWind.value-1,0,1.5))*smooth(0,.85,aDepth.getX(i));
-    return amp*(Math.sin(x*.32+t*1.55+z*.18)+.75*Math.cos(z*.41-t*1.25+x*.14)+.45*Math.sin((x-z)*.22+t*2.1));
+  const waveCorners=Array.from({length:4},()=>new THREE.Vector3());
+  function waveVertex(out,i,j){
+    const x=i*waterStep-terrainHalf,z=j*waterStep-terrainHalf;
+    const amp=waterU.uAmplitude.value*smooth(0,.85,-surfaceY(x,z));
+    out.set(x,0,z);
+    for(const w of waves){
+      const phase=w.z*(w.x*x+w.y*z)-Math.sqrt(9.81*w.z)*waterU.uTime.value;
+      const shift=steepness*amp*w.w*Math.cos(phase);
+      out.x+=w.x*shift;
+      out.z+=w.y*shift;
+      out.y+=amp*w.w*Math.sin(phase);
+    }
   }
   function waterSurfaceAt(x,z){
-    // Interpolate the same displaced triangle as waterMat, including shallow attenuation.
-    const {width,widthSegments:n}=lakeGeo.parameters, stride=n+1;
-    const u=(x/width+.5)*n,v=(z/width+.5)*n,i=Math.floor(u),j=Math.floor(v);
-    const a=u-i,b=v-j,k=i+j*stride;
-    const wave=a+b<=1
-      ? waveVertexY(k)*(1-a-b)+waveVertexY(k+1)*a+waveVertexY(k+stride)*b
-      : waveVertexY(k+stride+1)*(a+b-1)+waveVertexY(k+stride)*(1-a)+waveVertexY(k+1)*(1-b);
-    return lake.position.y+wave;
+    // Locate the swimmer in the horizontally displaced grid. The maximum
+    // horizontal shift is smaller than one cell, so only immediate neighbors fit.
+    const i=Math.floor((x+terrainHalf)/waterStep),j=Math.floor((z+terrainHalf)/waterStep);
+    const [a,b,c,d]=waveCorners;
+    for(let v=j-1;v<=j+1;v++)for(let u=i-1;u<=i+1;u++){
+      const ox=x+terrainHalf-u*waterStep,oz=z+terrainHalf-v*waterStep;
+      if(Math.min(ox,oz)<-waveLimit||Math.max(ox,oz)>waterStep+waveLimit)continue;
+      waveVertex(b,u,v+1);waveVertex(d,u+1,v);
+      const dx=d.x-b.x,dz=d.z-b.z,side=(x-b.x)*dz-(z-b.z)*dx;
+      const corner=side>=0?a:c;
+      waveVertex(corner,side>=0?u:u+1,side>=0?v:v+1);
+      const cx=corner.x-b.x,cz=corner.z-b.z,det=cx*dz-cz*dx;
+      const wc=side/det,wd=(cx*(z-b.z)-cz*(x-b.x))/det;
+      if(wc>=0&&wd>=0&&wc+wd<=1)return lake.position.y+b.y*(1-wc-wd)+corner.y*wc+d.y*wd;
+    }
+    return lake.position.y;
   }
   const reflectionCamera=new THREE.PerspectiveCamera(),mirrorMat=new THREE.Matrix4(),rv=new THREE.Vector3(),ra=new THREE.Vector3(),mirFrustum=new THREE.Frustum(),mirrorPlane=new THREE.Plane(),mirrorClip=new THREE.Vector4(),mirrorQ=new THREE.Vector4(),lastMirrorRot=new THREE.Quaternion(),lastMirrorPos=new THREE.Vector3();
-  const wetBounds=Array.from(waterTiles.values());
+  const wetTiles=Array.from(waterTiles.values());
+  // Keep a single draw and occlusion query. Repack the index buffer only when
+  // the set of visible tiles changes. Underwater views skip the terrain test.
+  function selectWaterTiles(submerged){
+    let changed=false;
+    for(const tile of wetTiles){
+      const visible=submerged?mirFrustum.intersectsBox(tile.bounds):waterVisible(tile.bounds);
+      if(tile.visible!==visible){tile.visible=visible;changed=true;}
+    }
+    if(changed){
+      const index=lakeGeo.index;
+      let count=0;
+      for(const tile of wetTiles)if(tile.visible){
+        index.array.set(tile.indices,count);
+        count+=tile.indices.length;
+      }
+      lakeGeo.setDrawRange(0,count);
+      if(count){
+        index.clearUpdateRanges();
+        index.addUpdateRange(0,count);
+        index.needsUpdate=true;
+      }
+    }
+    return lakeGeo.drawRange.count>0;
+  }
   let hadWater=false,farWater=false,mirrorStamp=-1,mirrorSun=0,mirrorLamp=false,mirrorFov=0;
   function waterClose(){
-    // A 10 m tile owns triangles extending at most one 5 m cell past its edge.
+    // A 10 m tile owns triangles extending at most one terrain cell plus wave drift past its edge.
     const p=camera.position,tx=Math.floor(p.x/10),tz=Math.floor(p.z/10);
     for(let x=tx-4;x<=tx+4;x++)for(let z=tz-4;z<=tz+4;z++){
-      const box=waterTiles.get(x*512+z);
-      if(box&&box.distanceToPoint(p)<30&&waterVisible(box))return true;
+      const tile=waterTiles.get(x*512+z);
+      if(tile?.visible&&tile.bounds.distanceToPoint(p)<30)return true;
     }
     return false;
   }
@@ -10487,7 +10583,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
 
   // Bound every lookup the water shader can make, even while the projected
   // texture is reused. Include wave height, normal distortion and bilinear taps.
-  const mirrorTiles=wetBounds.map(box=>({
+  const mirrorTiles=wetTiles.map(({bounds:box})=>({
     center:box.getCenter(new THREE.Vector3()),half:box.getSize(new THREE.Vector3()).multiplyScalar(.5)
   }));
   const mirrorCrop=new THREE.Matrix4(), mirrorCullVP=new THREE.Matrix4();
@@ -10518,11 +10614,14 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   function reflectLake(){
     const tier=GFX_PRESETS[settings.gfx].tier;
     const previous=hadWater;hadWater=false;waterU.uReflect.value=0;lake.visible=!S.inBunker;
-    if(S.inBunker||S.underwater||camera.position.y<.12)return false;
+    if(S.inBunker)return false;
+    const submerged=S.underwater||camera.position.y<.12;
     mirFrustum.setFromProjectionMatrix(mirrorMat.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
-    if(!wetBounds.some(waterVisible)){lake.visible=false;return false;}
+    lake.visible=selectWaterTiles(submerged);
+    if(!lake.visible||submerged||settings.reflectionStrength===0)return false;
     hadWater=true;
-    const w=tier===3?(coarse?512:1024):tier===2?(coarse?384:640):(coarse?224:320),h=Math.ceil(w/camera.aspect);
+    const width=tier===3?(coarse?512:1024):tier===2?(coarse?384:640):(coarse?224:320);
+    const w=settings.halfReflections?width/2:width,h=Math.ceil(w/camera.aspect);
     waterU.uReflect.value=1;
     const moved=camera.position.distanceToSquared(lastMirrorPos),rot=Math.abs(camera.quaternion.dot(lastMirrorRot));
     const occluded=lastWaterHidden();
@@ -21881,7 +21980,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <h3>Display</h3>
         ${row("Fullscreen",`<button id="setFsBtn">${isFullscreen()?"Exit":"Enter"}</button>`)}
         ${flip("Auto Graphic Optimization (FPS boost)","setDrsBtn",settings.autoDrs)}
-        ${flip("FPS counter","setFpsBtn",settings.showFps)}`;
+        ${flip("FPS counter","setFpsBtn",settings.showFps)}
+        <h3>Water</h3>
+        ${slider("Water transparency","waterTransparency",0,1,.05)}
+        ${slider("Wave amplitude","waveAmplitude",0,2,.05)}
+        ${slider("Reflection strength","reflectionStrength",0,1,.05)}
+        ${flip("Half-resolution reflections","setHalfReflectionsBtn",settings.halfReflections)}`;
     }else if(page==="controls"){
       body=`<h3>Camera</h3>
       ${row("View",`<button id="setCamBtn">${thirdPerson?"Third person":"First person"}</button>`)}
@@ -21916,7 +22020,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       <div class="sf-options-body">${body}</div></div>`;
   }
   function optionValue(k){
-    return k==="vol"?Math.round(settings.vol*100)+"%":k==="sens"?settings.sens.toFixed(1)+"×":settings[k]+"°";
+    if(k==="sens")return settings.sens.toFixed(1)+"×";
+    if(k.startsWith("fov"))return settings[k]+"°";
+    return Math.round(settings[k]*100)+"%";
   }
   function bindOptions(box,inGame){
     const refresh=()=>inGame?renderPanel():renderMenu("settings");
@@ -21941,6 +22047,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     };
     on("setCamBtn",()=>{thirdPerson=!thirdPerson;settings.thirdPerson=thirdPerson;fov=activeBaseFov();camera.fov=fov;camera.updateProjectionMatrix();saveSettings();refresh();});
     on("setDrsBtn",()=>{settings.autoDrs=!settings.autoDrs;_drsScale=1;saveSettings();applyGraphicsPreset();refresh();});
+    on("setHalfReflectionsBtn",()=>{
+      settings.halfReflections=!settings.halfReflections;
+      saveSettings();refresh();
+    });
     on("setFpsBtn",()=>{settings.showFps=!settings.showFps;saveSettings();$("perfHud").style.display=settings.showFps?"block":"none";refresh();});
     on("setMuteBtn",()=>{toggleMute();refresh();});
     on("setFsBtn",toggleFullscreen);
@@ -27509,6 +27619,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     scatterLight.value=S.inBunker?0:Math.min(1,sun.intensity*.26);
     waterU.uTime.value=now/1000;
     waterU.uWind.value=1.0+S.rain*1.35+cloudBlock*0.45+(S.winter?.35:0);
+    waterU.uAmplitude.value=Math.min(waveLimit,settings.waveAmplitude*(.125+.07*(waterU.uWind.value-1)));
+    waterU.uStrength.value=settings.reflectionStrength;
+    waterU.uTransparency.value=settings.waterTransparency;
     waterU.uRain.value=S.winter?0:S.rain;
     waterU.uWinter.value=winterMix;
     waterU.uSunDir.value.copy(_sunDir);
@@ -31591,7 +31704,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 1.9</small>`;
+      <small class="menu-version">Version: Beta 2.0</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
@@ -32605,6 +32718,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const dt=frozen?0:rawDt;
     if(!frozen){
       simNow+=dt*1000;
+      waterU.uTime.value=simNow/1000;
       if(msgTimer>0){ msgTimer-=dt; if(msgTimer<=0) message.style.display="none"; }
       if(lootTimer>0){ lootTimer-=dt; if(lootTimer<=0) lootPopupEl.style.display="none"; }
     }
@@ -32616,7 +32730,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       camera.lookAt(0,heightAt(0,20)+2,20);
     }
     if(!frozen){
-      waterU.uTime.value=simNow/1000;
       if(tower.visible&&dist(S.px,S.pz,TOWER.x,TOWER.z)<100)waveFlag(simNow*.001);
       nightK=1-updateSky(simNow); updateRain(dt); updateFX(dt,simNow,1-nightK);
     }
