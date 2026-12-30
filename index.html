@@ -10605,7 +10605,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   /* Atmosferă curată fără conuri/triunghiuri poligonale pe cer */
 
   /* ---- Lume ---- */
-  const houses=[], houseDoors=[], houseBins=new Map();
+  const furnishings=[], houses=[], houseDoors=[], houseBins=new Map();
   let floorRevision=0;
   const resources=[], colliders=[], animals=[], fires=[], shelters=[], arrows=[], traps=[], racks=[], boxes=[], savages=[], totems=[], collectors=[], pots=[], palisades=[], defSpikes=[], gates=[], workbenches=[], beds=[], sublogs=[], drops=[]; resourcesRef = resources;
   let swingMode="vert";
@@ -11000,9 +11000,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function walkable(x,z,r,avoidFire=false){
     if(x*x+z*z>(RADIUS-5)**2)return false;
     const y=airfield&&dist(x,z,airfield.x,airfield.z)<11.4?heightAt(x,z):surfaceY(x,z);
-    if(y<-.4||y<.35&&heightAt(x,z)<-.48)return false;
+    if((y<-.4||y<.35&&heightAt(x,z)<-.48)&&!floorAt(x,z))return false;
     if(avoidFire)for(const f of fires){
-      if(f.life>0&&(x-f.x)**2+(z-f.z)**2<2.35**2)return false;
+      if(!(avoidFire==="fang"&&f.hearth)&&f.life>0&&(x-f.x)**2+(z-f.z)**2<2.35**2)return false;
     }
     return clearOfSolids(x,z,r);
   }
@@ -11084,7 +11084,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function waypointFor(e,x,z,tx,tz,r,dt){
     const gate=gateGuide(e,x,z,tx,tz);
     if(gate){tx=gate.x;tz=gate.z;}
-    const avoid=!e.burning;
+    const avoid=!e.burning&&(e.tame?"fang":true);
     e.routeTime=(e.routeTime||0)-dt;
     const route=e.route;
     if(route){
@@ -15760,12 +15760,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const delta=new THREE.Quaternion().setFromUnitVectors(point(child).sub(p).normalize(),target.clone().sub(p).normalize());
       setWorld(parent,world(parent).premultiply(delta));
     }
-    function step({front,upper,lower,joint,foot,flat,a,b,c},reach,lift){
+    function step({front,upper,lower,joint,foot,flat,a,b,c},reach,lift,restAngle){
       const start=point(upper), target=start.clone();
       target.y=(front?.037:.068)+lift;
       target.z=origin.z+.30+(front?.80:-.02)+reach;
       // Wrist and hock extend with the stride. Solve elbow/knee in the sagittal plane.
-      const angle=(front?.62:.25)+reach*1.35-lift*1.8;
+      const angle=restAngle??((front?.62:.25)+reach*1.35-lift*1.8);
       const ankle=target.clone();
       ankle.y+=c*Math.cos(angle); ankle.z-=c*Math.sin(angle);
       const dir=ankle.clone().sub(start);
@@ -15817,6 +15817,30 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       return new THREE.AnimationClip(name,duration,Array.from(tracks,([key,values])=>
         key==="root.position"?new THREE.VectorKeyframeTrack(key,times,values):new THREE.QuaternionKeyframeTrack(key,times,values)));
     }
+    // Bake the two resting poses with the same paw solver as the walk cycle.
+    function restClip(name,down){
+      const times=[0,1.65,3.3],tracks=new Map();
+      for(const t of times){
+        for(const [o,q] of rest)o.quaternion.copy(q);
+        const breath=t===1.65?.018:0;
+        root.position.copy(root.parent.worldToLocal(origin.clone().add(new THREE.Vector3(0,(down?-.45:-.42)+breath,.30))));
+        pitch(root,down?-.035:-.72);
+        pitch(bone("neck1"),down?-.24:.12);
+        pitch(bone("head"),down?.20+breath:.48+breath);
+        pitch(bone("tail2"),down?.82:1.4);
+        bone("tail3").rotateZ(.55);
+        for(const leg of legs)step(leg,leg.front?(down?.55:-.17):.38,0,leg.front?(down?1.46:.26):1.42);
+        for(const o of animated){
+          const key=o.name+".quaternion";
+          if(!tracks.has(key))tracks.set(key,[]);
+          tracks.get(key).push(...o.quaternion.toArray());
+        }
+        if(!tracks.has("root.position"))tracks.set("root.position",[]);
+        tracks.get("root.position").push(...root.position.toArray());
+      }
+      return new THREE.AnimationClip(name,3.3,Array.from(tracks,([key,values])=>
+        key==="root.position"?new THREE.VectorKeyframeTrack(key,times,values):new THREE.QuaternionKeyframeTrack(key,times,values)));
+    }
     const walk=bake("walk",[
       [10,9,8,7,6,6,6,6,6,6,6,7,8,9,10,11,11,13,15,16,17,15,13,11],
       [9,8,7,7,8,12,17,20,19,19,18,15,12,9,9,8,7,7,7,6,6,6,6,8],
@@ -15837,7 +15861,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       [55,56,56,56,55,55,54,53,52,51,49,46,43,41,43,44,45,46,47,48,49,50,52,54],
       [32,31,31,33,38,43,49,54,59,64,65,67,69,70,71,68,65,62,60,52,43,36,33,31]
     ],[13,9,22,2]);
-    gltf.animations=gltf.animations.filter(c=>!/^walk$|^run$/i.test(c.name)).concat(walk,run);
+    gltf.animations=gltf.animations.filter(c=>!/^walk$|^run$/i.test(c.name)).concat(walk,run,restClip("sit",false),restClip("lie",true));
   }
     // Smooth coincident vertices without welding their skin weights. The
     // original stag has no UVs, so project the coat in its bind pose.
@@ -16105,6 +16129,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const block=prepClip(findClip([/^Block_Hit$/i,/^Block$/i]),false);
         if(block)acts.block=mixer.clipAction(block);
       }
+      if(ent.kind==="wolf")for(const clip of clips)if(clip.name==="sit"||clip.name==="lie")acts[clip.name]=mixer.clipAction(clip);
       if(cIdle) acts.idle=mixer.clipAction(cIdle);
       if(cWalk) acts.walk=mixer.clipAction(cWalk);
       if(cRun)  acts.run=mixer.clipAction(cRun);
@@ -16171,6 +16196,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       want="block";
     } else if(ent.atkAnimT>0&&acts.attack){
       want="attack";
+    } else if(ent.tame&&ent.restTime>0&&spd<.2&&acts.sit){
+      want=ent.restTime%32<9?"sit":"lie";
     } else if(ent.animLockT<=0||cur==="attack"||cur==="death"){
       /* Histerezis curat între Idle / Walk / Run pentru a preveni vibrația la oprire */
       const wantRun=(cur==="run")?(spd>2.5):(spd>3.5);
@@ -16190,7 +16217,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       else next.setLoop(THREE.LoopRepeat,Infinity);
       if(want==="death") next.clampWhenFinished=true;
       next.play();
-      if(prev&&prev!==next&&prev.crossFadeTo) prev.crossFadeTo(next, want==="attack"?0.12:0.22, false);
+      if(prev&&prev!==next&&prev.crossFadeTo) prev.crossFadeTo(next, want==="attack"?.12:want==="sit"||want==="lie"?.65:.22, false);
       ent.curAnim=want;
       ent.animLockT=(want==="attack"||want==="death")?0.05:0.22;
     }
@@ -17104,6 +17131,60 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     return grp;
   }
   /* ---- Construcții ---- */
+  function makeInterior(g,id,preview){
+    const block=(w,h,d,x,y,z,m=matCabinPlanks)=>{
+      const part=mesh(boxGeoWorldUV(w,h,d,.54),preview||m,g);
+      part.position.set(x,y,z);return part;
+    };
+    if(id==="fireplace"){
+      block(1.8,.12,1.65,0,.06,0,M.stone);
+      for(let i=0;i<6;i++){
+        for(const k of [-1,1])block(.25,.224,1.46,k*.76,.235+i*.23,-.06,M.stone);
+        block(1.3,.224,.19,0,.235+i*.23,-.68,M.stone);
+      }
+      block(1.84,.22,1.62,0,1.58,0,M.stone);
+      block(1.86,.1,1.66,0,1.74,0);
+      const courses=12+Math.ceil(Math.max(0,(floorAt(g.position.x,g.position.z)?.roof?.width||4)-4)*.21/.32);
+      for(let i=0;i<courses;i++)block(i===0?1.2:.74,.316,i===0?1:.74,0,1.95+i*.32,-.22,M.stone);
+      block(.96,.14,.96,0,1.88+courses*.32,-.22,M.stone);
+      block(.57,.04,.57,0,1.96+courses*.32,-.22,matForgeAnvil);
+      g.userData.flue=1.99+courses*.32;
+    }else if(id==="shelf"){
+      for(const k of [-1,1])block(.09,1.94,.52,k*.645,.97,0);
+      for(let i=0;i<5;i++)block(1.34,.074,.5,0,.1+i*.45,0);
+      for(let i=-2;i<=2;i++)block(.27,1.9,.05,i*.274,.97,-.245,M.wood);
+    }else{
+      const chair=id==="chair",w=chair?.6:1.68,d=chair?.57:.87,y=chair?.46:.79;
+      for(let i=-1;i<=1;i++)block(w,.09,d/3-.007,0,y,i*d/3);
+      for(const k of [-1,1]){
+        for(const j of [-1,1]){
+          const h=chair&&j<0?1.08:y;
+          block(.08,h,.08,k*(w/2-.06),h/2,j*(d/2-.06),M.wood);
+        }
+        block(w-.12,.1,.06,0,y-.09,k*(d/2-.06));
+        if(chair)block(.56,.12,.065,0,.88+k*.105,-.23);
+      }
+    }
+    if(!preview)mergeStaticGroupByMaterial(g);
+  }
+  let seat=null,sitBlend=0;
+  function buildInterior(id,x,z,rot){
+    const y=cabinFloorAt(x,z),group=new THREE.Group(),cols=[],o={id,x,z,y,rot,group,cols};
+    group.position.set(x,y,z);group.rotation.y=rot;scene.add(group);
+    makeInterior(group,id);
+    const [w,h,d]=BUILDS[id].size;
+    const b=addBoxCollider(x,z,rot,0,0,w/2,d/2,"both",h);
+    b._gy=y;b.house=true;cols.push(b);
+    furnishings.push(o);
+    if(id==="shelf"){o.inv={};o.wood=o.stone=0;boxes.push(o);}
+    if(id==="fireplace"){
+      const f=buildFire(x,z,FIRE_MAX);
+      f.group.position.y=y+.13;f.group.rotation.y=rot;f.group.scale.setScalar(.83);
+      f.hearth=o;o.fire=f;
+      f.flue=group.localToWorld(new THREE.Vector3(0,group.userData.flue,-.22));
+    }
+    return o;
+  }
   function buildFire(x,z,life){
     const g=new THREE.Group(); g.position.set(x,heightAt(x,z),z); scene.add(g);
     for(let i=0;i<8;i++){
@@ -17152,7 +17233,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       addBoxCollider(x,z,rot,1.28,0,.18,1.08,"player"),
       addBoxCollider(x,z,rot,0,0,1.48,1.22,"npc")
     ];
-    const s={x,z,rot,group:g,cols}; shelters.push(s); return s;
+    const s={x,z,rot,group:g,cols,c:Math.cos(rot),s:Math.sin(rot)}; shelters.push(s); return s;
   }
   function removeShelter(s){ scene.remove(s.group); removeBoxColliders(s.cols); }
   let _GEO_SPIKE_TRAP = null;
@@ -17825,6 +17906,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(S.inBunker||S.climbed||climbState||S.swimming)return {...invalid,reason:"Build from dry ground"};
     if(kind==="base")return baseSpot(x,z,buildStartYaw+buildRotOff);
     const removing=kind==="remove";
+    if(removing&&S.pitch<-.32){
+      const target=furnishings.find(o=>Math.abs(o.y-S.py)<.65&&overlapsBox(x,z,0,.14,.14,o.cols[0]));
+      if(target){
+        const reason=target.inv&&Object.values(target.inv).some(n=>n>0)?"Empty the shelves first":
+          target.fire?.roasts.length?"Take the food first":seat?.o===target?"Stand up first":null;
+        return {x:target.x,y:target.y,z:target.z,rot:target.rot,target,reason,ok:!reason};
+      }
+    }
     let f=floorAt(x,z);
     // Rotate around the bay you are standing on, even if the aim point falls
     // just beyond a shared edge. Looking down always selects the floor below.
@@ -17856,10 +17945,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(!target)return {...p,reason:"Aim at a wall · look up for roof, down for floor"};
       const result={...p,x:target.x,z:target.z,rot:target.rot,target};
       if(target===f.stairs)return {...result,y:target.y,ok:true};
+      if(target===f.roof&&furnishings.some(o=>floorAt(o.x,o.z)?.roof===target))return {...result,reason:"Dismantle indoor furniture first"};
       if(target===f.roof&&f.stairs)return {...result,reason:"Remove the stairs first"};
       if(target===f){
         if(f.roof||f.walls.some(Boolean))return {...result,reason:"Take down the roof and walls first"};
-        if([...beds,...boxes,...racks,...workbenches].some(b=>floorAt(b.x,b.z)===f))
+        if([...beds,...boxes,...racks,...workbenches,...furnishings].some(b=>floorAt(b.x,b.z)===f))
           return {...result,reason:"This floor supports furniture"};
       }else{
         for(const a of houses)if(a.roof&&a.roof!==target&&!roofSupported(a,target))
@@ -17878,6 +17968,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(p.target){
       const t=p.target;
       for(const [key,n] of Object.entries(BUILDS[t.id].cost))S.inv[key]+=Math.floor(n*(t.floors?.length||1)/2);
+      if(BUILDS[t.id].interior){
+        scene.remove(t.group);removeBoxColliders(t.cols);
+        furnishings.splice(furnishings.indexOf(t),1);
+        if(t.inv)boxes.splice(boxes.indexOf(t),1);
+        if(t.fire){removeFire(t.fire);fires.splice(fires.indexOf(t.fire),1);}
+        Aud.build();say(BUILDS[t.id].name+" dismantled · materials recovered");
+        return;
+      }
       removePart(t);
       if(t===p.floor){houses.splice(houses.indexOf(t),1);indexFloors();}
       else if(t===p.floor.stairs){
@@ -18714,7 +18812,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const wp=S.compass&&waypoint?`<div class="label">Pin ${Math.round(dist(S.px,S.pz,waypoint.x,waypoint.z))} m</div>`:"";
     const bg=bag?`<div class="label" style="color:#c9a0ff">Lost Backpack ${Math.round(dist(S.px,S.pz,bag.x,bag.z))} m</div>`:"";
     const p=pet();
-    const wolfCmdLbl=p?(p.recalling?"Returning":p.cmd==="passive"?"Do not engage":p.cmd==="stay"?"Guarding":p.cmd==="hunt"?"Hunting":"Following"):"";
+    const wolfCmdLbl=p?(p.recalling?"Returning":p.cmd==="passive"?"Do not engage":p.cmd==="stay"?"Staying":p.cmd==="hunt"?"Hunting":"Following"):"";
     const pt=p?(p.hungry
       ? `<div class="label" style="color:#ff8a5a;font-weight:700">Fang ${Math.round(p.hp/p.max*100)}% · HUNGRY (${Math.max(1,Math.ceil(240-(p.hungryT||0)))}s) — feed meat!</div>`
       : `<div class="label" style="color:#5ad0ff">Fang ${Math.round(p.hp/p.max*100)}% · ${wolfCmdLbl}</div>`):"";
@@ -19809,7 +19907,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     flatroof:{part:"roof",name:"Flat Roof",cost:{wood:4},size:[4,.24,4],desc:"A walkable terrace. Add indoor or outdoor stairs. Build on two full-height walls or beside another roof."},
     gableroof:{part:"roof",name:"Gable Roof",cost:{wood:6},size:[4,1.5,4],desc:"Twin shingled slopes with enclosed ends. Rotate to align the ridge. Needs two walls or an adjacent roof."},
     hiproof:{part:"roof",name:"Hip Roof",cost:{wood:6,stone:1},size:[4,1.7,4],desc:"Four shingled slopes meet at a capped peak. Needs two walls or an adjacent roof."},
-    dismantle:{part:"remove",name:"Dismantle",cost:{},size:[1,1,1],desc:"Aim at a wall, up at a roof or down at a clear floor. Recover half the materials."},
+    dismantle:{part:"remove",name:"Dismantle",cost:{},size:[1,1,1],desc:"Aim at a wall, up at a roof or down at furniture or a clear floor. Recover half the materials."},
     fire:{name:"Campfire",cost:{wood:6,stone:3},size:[1.5,1,1.5],desc:"Warmth, light, wards off wolves and savages"},
     shelter:{name:"Shelter",cost:{wood:10,stone:2},size:[3,1.6,3],desc:"Protects from cold and rain; sleep and respawn here"},
     trap:{name:"Spike Trap",cost:{wood:4,stone:2},size:[1.6,.6,1.6],desc:"Injures wolves, bears, boars, and savages"},
@@ -19825,23 +19923,41 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     spikes:{name:"Defensive Spikes",cost:{wood:3,stone:2},size:[2.2,1.0,.9],desc:"Damage and slow any savage or predator charging into them"},
     gate:{name:"Camp Gate",cost:{wood:6,stone:2},size:[2.8,2.7,.6],desc:"Fortified gate you can open and close (E / X)"},
     workbench:{name:"Workbench / Forge",cost:{wood:6,stone:5},size:[2.0,1.3,1.1],desc:"Repair gear, forge fire/poison arrows, and unlock upgrades"},
+    fireplace:{name:"Stone Fireplace",cost:{stone:10,wood:4},size:[1.86,5.8,1.66],indoorOnly:true,interior:true,desc:"Cook and keep warm. The chimney extends above the roof."},
+    table:{name:"Dining Table",cost:{wood:5},size:[1.68,.84,.87],indoorOnly:true,interior:true,desc:"A plank table for your house or cabin."},
+    chair:{name:"Wooden Chair",cost:{wood:2},size:[.6,1.08,.57],indoorOnly:true,interior:true,desc:"Sit down inside your house or cabin. Move to stand up."},
+    shelf:{name:"Storage Shelves",cost:{wood:6},size:[1.4,1.94,.54],indoorOnly:true,interior:true,desc:"Indoor storage for 48 slots."},
     bed:{name:"Wooden Bed",cost:{wood:5,hide:2,fur:1},size:[1.3,0.75,2.1],indoorOnly:true,desc:"Sleep under a roof in your house, cabin, bunker or shelter."}
   };
   function houseFurnitureSpot(x,z,d){
     const id=buildMode,rot=S.yaw+buildRotOff,[w,,h]=BUILDS[id].size;
-    const furniture=["bed","rack","box","workbench"].includes(id);
+    const furniture=BUILDS[id].interior||["bed","rack","box","workbench"].includes(id);
     if(furniture){
       const reach=clamp(1.55/Math.tan(Math.max(.1,-S.pitch)),1.18,d);
       const tx=S.px-Math.sin(S.yaw)*reach,tz=S.pz-Math.cos(S.yaw)*reach;
       const f=floorAt(tx,tz);
       if(f){
+        if(BUILDS[id].interior){
+          const here=floorAt(S.px,S.pz);
+          if(!here?.roof||Math.abs(S.py-here.y)>.65||Math.abs(f.y-S.py)>.65||!f.roof)
+            return {x:tx,z:tz,y:f.y,ok:false,reason:"Stand inside a roofed house"};
+        }
         // Slide a furnishing just inside the rim and reserve room for the wall.
         const c=Math.abs(Math.cos(rot-f.rot)),s=Math.abs(Math.sin(rot-f.rot));
         const u=HALF_BAY-.22-(w*c+h*s)*.5,v=HALF_BAY-.22-(w*s+h*c)*.5;
         const dx=tx-f.x,dz=tz-f.z;
         const p={...floorPoint(f,clamp(dx*f.c-dz*f.s,-u,u),clamp(dx*f.s+dz*f.c,-v,v)),y:f.y,ok:false};
+        if(BUILDS[id].interior){
+          if(overlapsBox(p.x,p.z,rot,w/2,h/2,{x:S.px,z:S.pz,cx:0,cz:0,hx:.38,hz:.38,cos:1,sin:0}))
+            return {...p,reason:"Leave space for yourself"};
+          for(let i=0;i<4;i++){
+            const wall=wallOn(f,i);
+            if(wall&&(wall.hinge||wall.id==="doorway")&&overlapsBox(p.x,p.z,rot,w/2,h/2,{...wall,cx:0,cz:0,hx:.82,hz:.85,cos:Math.cos(wall.rot),sin:Math.sin(wall.rot)}))
+              return {...p,reason:"Leave the entrance clear"};
+          }
+        }
         for(const a of stairsList)if(overlapsBox(p.x,p.z,rot,w/2,h/2,stairBox(a)))return {...p,reason:"Keep the stairs clear"};
-        if(id==="bed"&&!f.roof)return {...p,reason:"Build a roof above this floor first"};
+        if(BUILDS[id].indoorOnly&&!f.roof)return {...p,reason:"Build a roof above this floor first"};
         if(nearBoxes(p.x,p.z).some(b=>b.mode!=="disabled"&&overlapsBox(p.x,p.z,rot,w/2+.04,h/2+.04,b)))
           return {...p,reason:"Leave space around furniture and doors"};
         return {...p,ok:true};
@@ -19920,6 +20036,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const p=houseFurnitureSpot(x,z,d);
       if(p)return p;
     }
+    if(BUILDS[buildMode].interior){
+      const rot=S.yaw+buildRotOff,[w,,h]=BUILDS[buildMode].size;
+      const reach=clamp(1.55/Math.tan(Math.max(.1,-S.pitch)),1.35,d);
+      x=S.px-Math.sin(S.yaw)*reach;z=S.pz-Math.cos(S.yaw)*reach;
+      const p=cabinLocal(x,z),a=cabinLocal(S.px,S.pz);
+      const c=Math.abs(Math.cos(rot-CABIN.rot)),sn=Math.abs(Math.sin(rot-CABIN.rot));
+      ok=!S.inBunker&&Math.abs(S.py-cabinY-.35)<.65&&Math.abs(a.x)<3.5&&Math.abs(a.z)<2.95&&
+        Math.abs(p.x)+(w*c+h*sn)/2<3.38&&Math.abs(p.z)+(w*sn+h*c)/2<2.8&&
+        !nearBoxes(x,z).some(b=>b.mode!=="disabled"&&overlapsBox(x,z,rot,w/2+.04,h/2+.04,b));
+      return {x,z,ok,reason:ok?null:"Find clear space inside a roofed house or cabin"};
+    }
     if(buildMode==="bed"){
       if(S.inBunker){
         const lx=x-BUNKER.x, lz=z-BUNKER.z;
@@ -19966,7 +20093,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const addP = (geo, x, y, z, rx=0, ry=0, rz=0)=>{
       const m = new THREE.Mesh(geo, mat); m.position.set(x,y,z); m.rotation.set(rx,ry,rz); grp.add(m); return m;
     };
-    if(id==="fire"){
+    if(BUILDS[id].interior)makeInterior(grp,id,mat);
+    else if(id==="fire"){
       for(let i=0;i<6;i++){ const a=i*Math.PI/3; addP(new THREE.CylinderGeometry(.06,.07,.85,6), Math.cos(a)*.25,.22,Math.sin(a)*.25, .6,a,0); }
       addP(new THREE.TorusGeometry(.55,.09,6,12), 0,.09,0, Math.PI/2,0,0);
     } else if(id==="shelter"){
@@ -20066,7 +20194,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(p.target){
         const mat=ghost.userData.ghostMat;
         mat.polygonOffset=true;mat.polygonOffsetFactor=-2;mat.polygonOffsetUnits=-2;
-        const outline=ghostHouse(p.target.id,mat);
+        const outline=BUILDS[p.target.id].interior?new THREE.Group():ghostHouse(p.target.id,mat);
+        if(BUILDS[p.target.id].interior)makeInterior(outline,p.target.id,mat);
         if(p.target.open)outline.getObjectByName("hinge").rotation.y=-QUARTER;
         ghost.add(outline);
       }
@@ -20084,7 +20213,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(b.part==="span"&&ghost.userData.span)ghost.clear();
       ghost.userData.span=null;
     }
-    ghost.scale.y=p.target?.g.scale.y??(b.part==="stairs"&&p.floor?Math.max(.1,(p.floor.y+DECK_TOP-p.y)/DECK_TOP):1);
+    ghost.scale.y=p.target?.g?.scale.y??(b.part==="stairs"&&p.floor?Math.max(.1,(p.floor.y+DECK_TOP-p.y)/DECK_TOP):1);
     ghost.userData.spot=p;
     const _gy=p.y??(S.inBunker ? bunkerFloorY : Math.max(heightAt(p.x,p.z),cabinFloorAt(p.x,p.z)));
     ghost.position.set(p.x,_gy,p.z);
@@ -20109,6 +20238,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const fRot=p.rot??(S.yaw+buildRotOff);
     if(fenceHalf[buildMode])buildRotOff=0;
     if(b.part)placeHousePart(buildMode,p);
+    else if(b.interior){
+      buildInterior(buildMode,p.x,p.z,fRot);
+      if(buildMode==="fireplace"){S.got.fire=true;Aud.ignite();}
+    }
     else if(buildMode==="fire"){ buildFire(p.x,p.z,FIRE_MAX); S.got.fire=true; Aud.ignite(); }
     else if(buildMode==="shelter"){ buildShelter(p.x,p.z,fRot); S.got.shelter=true; }
     else if(buildMode==="trap"){ buildTrap(p.x,p.z,"spike",fRot); }
@@ -20243,6 +20376,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       dismantle:shape("M6 51 39 18l8 7-34 33Z")+shape("M26 13l10-9 21 20-10 10-5-6q-10-10-26-5Z",iron),
       fire:fire+shape("M10 43l46 9-1 7-46-9Z")+shape("M8 52l44-11 2 7L10 59Z"),
       shelter:roof+shape("M11 44l11-21 12 21Z",dark)+lines("M6 47h51",gold,3),
+      chair:shape("M12 7h7v27h33v22h-6V40H19v16h-7Z")+lines("M17 12h20v20M17 21h20",gold,4),
+      table:shape("M4 22h56v8H4ZM9 30h7v25H9ZM48 30h7v25h-7Z")+lines("M15 38h35",gold,3),
+      fireplace:shape("M21 5h22v13h14v37H7V18h14Z",iron)+shape("M16 55V31h32v24Z",dark)+fire,
+      shelf:shape("M9 6h46v52H9Z",brown)+lines("M14 10v45M50 10v45M12 22h40M12 37h40M12 52h40",gold,4),
       bed:shape("M4 24h9v22h43v-7h5v16h-5v-5H10v5H4Z")+shape("M12 31h43v13H12Z","#b5a787")+shape("M10 28h16v9H10Z","#ead9b7")+shape("M27 29h27v15H27Z","#9e5439"),
       box:shape("M7 52V24q0-11 12-11h26q12 0 12 11v28Z")+lines("M7 29h50M15 14v38M49 14v38",dark,4)+shape("M27 25h10v12H27Z",gold),
       workbench:shape("M8 33h7v23H8ZM49 33h7v23h-7Z")+shape("M4 27h56v9H4ZM11 45h43v6H11Z")+shape("M10 9h38v9H36v4h6v5H24v-5h5v-4H17Z",iron),
@@ -20571,7 +20708,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         commandFang(w,"follow"); Aud.bark(); say("Fang: Follow me.",2200); renderPanel();
       });
       $("wCmdStay").addEventListener("click",()=>{
-        commandFang(w,"stay"); w.stayX=w.group.position.x; w.stayZ=w.group.position.z; Aud.bark(); say("Fang: Stay and guard the area.",2400); renderPanel();
+        commandFang(w,"stay"); w.stayX=w.group.position.x; w.stayZ=w.group.position.z; Aud.bark(); say("Fang: Stay here.",2400); renderPanel();
       });
       $("wCmdHunt").addEventListener("click",()=>{
         commandFang(w,"hunt"); Aud.bark(); say("Fang: Hunt and attack nearby enemies!",2400); renderPanel();
@@ -20753,8 +20890,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         left=group("Foundations &amp; salvage","build",["foundation","stonebase","dismantle","stairs","outstairs"])+group("Walls","build",["wall","windowwall","halfwall"]);
         right=group("Doorways","build",["doorway","door","braceddoor"])+group("Roofs","build",["flatroof","gableroof","hiproof","spanroof"]);
       }else if(page===1){
-        left=group("Shelter &amp; storage","build",["shelter","bed","box","workbench"]);
-        right=group("Fire &amp; water","build",["fire","pot","collector","rack"]);
+        left=group("Shelter &amp; storage","build",["shelter","bed","box","workbench"])+group("Indoor furniture","build",["table","chair","shelf"]);
+        right=group("Fire &amp; water","build",["fire","fireplace","pot","collector","rack"]);
       }else{
         left=group("Perimeter","build",["palisade","gate","spikes","trap"]);
         right=group("Traps","build",["fishtrap","snare","logtrap","flametrap"]);
@@ -20813,7 +20950,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(qty>0&&!ownedItems.some(it=>it.key===k))ownedItems.push({key:k,name:NAMES[k],qty,use:SLOT_USE[k]||null,equip:k==="torch"&&panelTab==="bag"?"torch":null});
       }
       if(panelTab==="box"&&activeBox){
-        const isDev=!!activeBox.isDev;
+        const isDev=!!activeBox.isDev,isShelf=activeBox.id==="shelf";
         const bi=activeBox.inv||{};
         const allDevKeys=Object.keys(NAMES).filter(k=>!["cabinKey","bunkerKey","citadelKey","steelAxeItem","compassItem","flashlightItem"].includes(k));
         const devToolsList=[
@@ -20859,12 +20996,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         for(const it of ownedItems){
             const ic=ICONS[it.key]?`<img src="${ICONS[it.key]}" alt="${it.name}">`:"";
             const canPut=!it.equip&&S.inv[it.key]>0;
-            bpBoxHtml+=`<button type="button" class="bp-slot ${canPut?"usable":""}" ${canPut?`data-boxput="${it.key}"`:"disabled"} title="${canPut?`Store 1 ${it.name} in chest (X = all)`:it.name}">
+            bpBoxHtml+=`<button type="button" class="bp-slot ${canPut?"usable":""}" ${canPut?`data-boxput="${it.key}"`:"disabled"} title="${canPut?`Store 1 ${it.name} ${isShelf?"on shelves":"in chest"} (X = all)`:it.name}">
               <span class="bp-qty">×${it.qty}</span>${ic}<span class="bp-name">${it.name}</span></button>`;
         }
         panel.innerHTML=`
           <div class="p-head">
-            <h2>${isDev?"Developer chest":"Storage chest"}</h2>
+            <h2>${isDev?"Developer chest":isShelf?"Storage shelves":"Storage chest"}</h2>
             <div style="display:flex;gap:8px;align-items:center">${isDev?'<button type="button" id="devFillAll" style="padding:6px 11px;font-size:11px;border-color:var(--accent);color:var(--accent)">Take ALL (∞)</button>':""}<button type="button" id="closePanel" class="p-close" aria-label="Close">×</button></div>
           </div>
           <div class="inv-inspect" id="invInspect"></div>
@@ -20874,7 +21011,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               <div class="bp-grid">${bpBoxHtml}</div>
             </div>
             <div class="loot-pane crate-pane">
-              <div class="pane-title"><strong>${isDev?"Developer Chest (∞)":"In Chest (48 slots)"}</strong><span>${isDev?"A Equip or +10 · X +50":boxKeys.length+"/"+boxCap+" · A Take · X All"}</span></div>
+              <div class="pane-title"><strong>${isDev?"Developer Chest (∞)":isShelf?"On shelves (48 slots)":"In Chest (48 slots)"}</strong><span>${isDev?"A Equip or +10 · X +50":boxKeys.length+"/"+boxCap+" · A Take · X All"}</span></div>
               ${isDev?`<div class="dev-sec-lbl">Tools, Weapons &amp; Gear (∞)</div><div class="bp-grid" style="margin-bottom:8px">${devToolsHtml}</div><div class="dev-sec-lbl">Materials &amp; Consumables (∞)</div>`:""}
               <div class="bp-grid">${boxHtml||"Empty"}</div>
             </div>
@@ -21040,7 +21177,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(f.life<=0) continue;
       const hd=dist(S.px,S.pz,f.x,f.z);
       if(hd>maxDist) continue;
-      const rx=f.x-ox, ry=heightAt(f.x,f.z)+.48-oy, rz=f.z-oz;
+      const rx=f.x-ox, ry=f.group.position.y+.48-oy, rz=f.z-oz;
       const proj=rx*ldx+ry*ldy+rz*ldz;
       if(proj<.35) continue;
       const perp=Math.hypot(rx-ldx*proj,ry-ldy*proj,rz-ldz*proj);
@@ -21196,6 +21333,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     return b.items.cabinKey?"E — Collect bundle with Cabin Key":"E — Collect loot bundle";
   }
   function findTarget(){
+    if(seat&&!seat.rising)return {type:"stand",label:"E — Stand up"};
     if(climbState) return {type:"ladderInfo",label:gpActive?"Stick ↑/↓ — Climb Up / Down · A — Jump off ladder":"W / S — Climb Up / Down · Space — Jump off ladder"};
     if(buildMode)return {type:"build",label:buildHint()};
     if(!S.inBunker)for(const b of remains)if(Math.abs(S.py-b.y)<1.6&&dist(S.px,S.pz,b.x,b.z)<1.3)return {type:"bundle",ref:b,label:bundleLabel(b)};
@@ -21417,8 +21555,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     const _roastW=new THREE.Vector3();
     for(const f of fires){
-      const fgy=heightAt(f.x,f.z);
-      tryPick("fire",f,"",f.x,fgy+.16,f.z,3.2,.52);
+      const fgy=f.group.position.y;
+      tryPick("fire",f,"",f.x,fgy+(f.hearth?.55:.16),f.z,3.2,f.hearth?.84:.52);
       if(f.roasts&&f.roasts.length){
         for(const ro of f.roasts){
           if(!ro.meatMesh) continue;
@@ -21428,7 +21566,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
     }
     for(const r of racks) tryPick("rack",r,"",r.x,r.group.position.y+.95,r.z,3.1,.95);
-    for(const b of boxes) tryPick("box",b,"",b.x,b.group.position.y+.48,b.z,3.1,.85);
+    for(const b of boxes) tryPick("box",b,b.id==="shelf"?"E — Open storage shelves (48 slots)":"",b.x,b.group.position.y+(b.id==="shelf"?1:.48),b.z,3.1,.85);
+    for(const o of furnishings)if(o.id==="chair"&&Math.abs(S.py-o.y)<.5)tryPick("chair",o,"E — Sit down",o.x,o.y+.58,o.z,2,.55);
     for(const c of collectors) tryPick("collector",c,"",c.x,heightAt(c.x,c.z)+.85,c.z,3.1,.90);
     for(const p of pots) tryPick("pot",p,"",p.x,heightAt(p.x,p.z)+.98,p.z,3.2,.44);
     if(best){
@@ -22348,6 +22487,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
 
   function doInteract(t,fresh){
+    if(t?.type==="stand"){if(fresh&&seat)seat.rising=true;return;}
+    if(t?.type==="chair"){
+      if(fresh&&!seat&&grounded){
+        const o=t.ref;
+        seat={o,x:S.px,z:S.pz};
+        o.cols[0].mode="npc";
+        S.crouch=false;S.yaw=o.rot+Math.PI;S.pitch=0;
+        playerVx=playerVz=0;
+      }
+      return;
+    }
     if(!t) return;
     if(t.type==="bundle"){if(fresh)claim(t.ref);return;}
     if(t.type==="build"){ if(fresh) placeBuild(); return; }
@@ -23610,6 +23760,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(!skipPlayer&&!devFly&&!S.inBunker&&!S.climbed&&!climbState&&(u-S.px)**2+(v-S.pz)**2<playerGap&&
          (u-S.px)**2+(v-S.pz)**2<=(x-S.px)**2+(z-S.pz)**2)return false;
       if(!e.burning)for(const f of fires){
+        if(e.tame&&f.hearth)continue;
         if(f.life<=0)continue;
         const d=(u-f.x)**2+(v-f.z)**2;
         if(d<2.35**2&&d<=(x-f.x)**2+(z-f.z)**2)return false;
@@ -23635,6 +23786,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     e.progressDist+=travel;e.progressT+=dt;
     if(e.progressT>.65){
       if(Math.hypot(nx-e.progressX,nz-e.progressZ)<e.progressDist*.22){
+        if(e.tame&&e.cmd==="stay"&&dogRoom(nx,nz)&&clearOfSolids(nx,nz,r)){
+          e.stayX=nx;e.stayZ=nz;
+        }
         e.route=null;e.passSide=-side;
         if(!e.chase&&!e.tame){e.targetTime=0;e.tt=0;}
         if(e.stations&&!e.fleeing)e.stuckT=.65;
@@ -23809,7 +23963,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     hitFang(w,x,z,(heavy?17:e.role==="brute"?13:9)*DIFFS[S.diff].dmg);
   }
   function commandFang(a,cmd){
-    a.cmd=cmd;a.route=null;a.recalling=false;a.progressT=0;
+    a.restTime=0;a.cmd=cmd;a.route=null;a.recalling=false;a.progressT=0;
   }
   function recallFang(){
     const a=pet();
@@ -23853,39 +24007,70 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       return;
     }
   }
+  function leanToAt(x,z){
+    return shelters.find(h=>Math.abs((x-h.x)*h.c-(z-h.z)*h.s)<1.17&&Math.abs((x-h.x)*h.s+(z-h.z)*h.c)<1.05);
+  }
+  function dogRoom(x,z){
+    const sh=leanToAt(x,z);
+    if(sh)return sh;
+    const f=floorAt(x,z);
+    if(f?.roof)return f;
+    const p=cabinLocal(x,z);
+    return Math.abs(p.x)<3.5&&Math.abs(p.z)<2.95?CABIN:null;
+  }
+  function restingSpot(room){
+    if(shelters.includes(room))return floorPoint(room,(S.px-room.x)*room.c-(S.pz-room.z)*room.s>0?-.62:.62,.32);
+    for(const u of [-1.08,1.08,0])for(const v of [-1.05,.05,.95]){
+      const p=room===CABIN?cabinWorld(u,v):floorPoint(room,u,v);
+      if(dist(p.x,p.z,S.px,S.pz)>1&&clearOfSolids(p.x,p.z,.56,true))return p;
+    }
+  }
   function dogIntent(a,x,z,dt){
     const cmd=a.cmd||"follow",stay=cmd==="stay",hunt=cmd==="hunt";
+    const room=dogRoom(S.px,S.pz),here=dogRoom(x,z);
+    const inside=!S.inBunker&&room&&(shelters.includes(room)||Math.abs(S.py-cabinFloorAt(S.px,S.pz))<.65);
+    const near=dist(x,z,S.px,S.pz)<12;
+    const rest=a.restTime||0;
+    a.restTime=0;
+    // A stay order follows the player across the threshold once, then stays anchored.
+    if(stay&&inside&&near&&(!dogRoom(a.stayX,a.stayZ)||!clearOfSolids(a.stayX,a.stayZ,.35))){
+      const spot=restingSpot(room);
+      if(spot){a.stayX=spot.x;a.stayZ=spot.z;a.route=null;}
+    }
     const ax=stay?a.stayX:S.px,az=stay?a.stayZ:S.pz;
+    const home=dogRoom(ax,az);
     if(a.backOff>0&&!a.recalling){
       a.aiState="Retreat";a.moveX=a.withdrawX;a.moveZ=a.withdrawZ;
       a.pace=a.backOff>1.35?6.6:a.backOff>.85?2.4:0;return;
     }
-    let tx=ax,tz=az,target=null,range=hunt?36:stay?10:16;
-    const engage=!a.recalling&&cmd!=="passive";
+    let tx=ax,tz=az,target=null,range=hunt?36:16;
+    const engage=!a.recalling&&cmd!=="passive"&&!stay;
     if(engage)for(const o of animals){
       if(!o.alive||o.tame||!hunt&&(['deer','goat','rabbit'].includes(o.kind)||o.kind==="boar"&&o.rage<=0))continue;
       const p=o.group.position,guard=o===cabinBearRef||o.isCabinGuard;
-      const limit=guard&&!stay?Math.max(range,30):range;
+      const limit=guard?Math.max(range,30):range;
       const d=dist(p.x,p.z,x,z);
       if(d<limit&&dist(ax,az,p.x,p.z)<limit){target=o;range=d;tx=p.x;tz=p.z;}
     }
     if(engage)for(const s of savages){
       if(!s.alive||s.perchY!=null||s.climbMode||s.onTower)continue;
       const d=dist(s.x,s.z,x,z);
-      if(d<range&&dist(ax,az,s.x,s.z)<(hunt?36:stay?10:19)){target=s;range=d;tx=s.x;tz=s.z;}
+      if(d<range&&dist(ax,az,s.x,s.z)<(hunt?36:19)){target=s;range=d;tx=s.x;tz=s.z;}
     }
     if(!target&&!stay&&S.climbed){const base=activeTower||lookout;tx=base.disX;tz=base.disZ;}
     const d=Math.hypot(x-tx,z-tz);
-    const close=d<(target?1.7*(target.base||1):stay?1.4:hunt?5:2.45);
-    const indoor=cabinFloorAt(tx,tz)>-900&&cabinFloorAt(x,z)<-900;
+    const close=d<(target?1.7*(target.base||1):stay?.48:hunt?5:2.45);
+    const indoor=!target&&home&&!here;
     const arrived=close&&!indoor&&clearPath(x,z,tx,tz,.1);
     if(arrived)a.recalling=false;
     if(target&&arrived&&a.cooldown<=0){
       if(target.kind)damageAnimal(target,hunt?2.6:2,"pet");else damageSavage(target,hunt?3:2.5,"pet");
       a.cooldown=1.05;a.atkAnimT=.43;if(Math.random()<.4)Aud.bark(a);
     }
-    if(!target&&stay&&d<.8){a.pace=a.moveX=a.moveZ=0;return;}
-    if(!S.cabinDoorOpen&&indoor){
+    if(stay&&!indoor&&(arrived||d<.35||here&&d<1.15&&dist(ax,az,S.px,S.pz)<1)){
+      a.pace=a.moveX=a.moveZ=0;a.restTime=rest+dt;a.aiState="Rest";return;
+    }
+    if(home===CABIN&&!S.cabinDoorOpen&&indoor){
       const p=cabinWorld(0,4.3);tx=p.x;tz=p.z;
     }
     const wp=arrived?null:waypointFor(a,x,z,tx,tz,.46*a.base+.025,dt);
@@ -24115,6 +24300,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(a.tame){
         busy=true;dogMeal(a,dt);if(!a.tame)continue;
         if(!a.hungry&&!a.backOff)a.hp=Math.min(a.max,a.hp+dt*fangRegen());
+        // Fang can use the open side of the lean-to. Other NPCs still avoid its whole footprint.
+        for(const sh of shelters)for(let i=0;i<4;i++)sh.cols[i].mode=i===3?"disabled":"both";
         dogIntent(a,ax,az,dt);dx=a.moveX;dz=a.moveZ;sp=a.pace;
       } else if(a.kind==="wolf"){
         a.flee=Math.max(0,(a.flee||0)-dt);
@@ -24383,6 +24570,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         g.rotation.y=smoothTurnYaw(g.rotation.y, wantYaw, maxRate, dt);
         a._yawVel=(g.rotation.y-_prevYaw)/Math.max(dt,0.001);
       }
+      if(a.tame)for(const sh of shelters)for(let i=0;i<4;i++)sh.cols[i].mode=i===3?"npc":"player";
       const actualSpd=Math.hypot(g.position.x-ax,g.position.z-az)/Math.max(dt,0.001);
       a.animSpd=(a.animSpd||0)+(actualSpd-(a.animSpd||0))*Math.min(1,dt*8);
       const runK=clamp(a.animSpd/5.5,0,1);
@@ -25974,7 +26162,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const y=f.group.position.y, damp=1-S.rain*.5;
       if(Math.random()<dt*18*damp) sparks.spawn(f.x+(Math.random()-.5)*.3,y+.8,f.z+(Math.random()-.5)*.3,
         (Math.random()-.5)*.85,1.5+Math.random()*1.9,(Math.random()-.5)*.85,.9+Math.random()*.9);
-      if(Math.random()<dt*4.2) smoke.spawn(f.x+(Math.random()-.5)*.25,y+.92,f.z+(Math.random()-.5)*.25,
+      if(Math.random()<dt*4.2) smoke.spawn((f.flue?.x??f.x)+(Math.random()-.5)*.25,f.flue?.y??(y+.92),(f.flue?.z??f.z)+(Math.random()-.5)*.25,
         (Math.random()-.5)*.28+.18,.78+Math.random()*.35,(Math.random()-.5)*.28,2.2+Math.random()*1.1);
     }
     for(const t of totems){
@@ -27563,6 +27751,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     mx+=joy.x+gpMove.x; mz+=joy.y+gpMove.y;
     const len=Math.hypot(mx,mz); if(len>1){ mx/=len; mz/=len; }
     const moving=len>.08;
+    if(seat){
+      const {o,x,z}=seat;
+      if(moving||buildMode||S.crouch||!grounded||dodgeT>0||swing>0)seat.rising=true;
+      const gone=S.inBunker||dist(S.px,S.pz,o.x,o.z)>2.6;
+      sitBlend=gone?0:clamp(sitBlend+(seat.rising?-1:1)*dt*2.6,0,1);
+      const k=sitBlend*sitBlend*(3-2*sitBlend);
+      if(!gone){S.px=x+(o.x-x)*k;S.pz=z+(o.z-z)*k;}
+      if(!sitBlend){o.cols[0].mode="both";seat=null;}
+    }
     const wantRun=keys.ShiftLeft||keys.ShiftRight||joy.mag>.93||gpSprint;
     if(window._updateGroundDetail) window._updateGroundDetail(S.px, S.pz);
     if(hitStopT>0){ hitStopT=Math.max(0,hitStopT-dt); dt*=0.12; }
@@ -28058,7 +28255,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const swimTilt=THREE.MathUtils.lerp(.22+.62*shallowSwim,1.30+swimPitch,swimMoveBlend);
     const crawlRoll=Math.sin(swimPhase)*.32*swimMoveBlend;
     const swimLine=Math.min(waterY,S.py+FLOAT_DEPTH)+.014*Math.cos(2*swimPhase);
-    camH+=((S.crouch?1.14:1.7)-camH)*Math.min(1,dt*10);
+    camH+=((S.crouch?1.14:1.7)-.43*sitBlend-camH)*Math.min(1,dt*10);
     const toLip=climbState&&ascent?.down&&ascent.time<ascent.span&&ascent.walkYaw!=null;
     const deckStep=climbState&&ascent&&!ascent.down&&ascent.h>=(activeTower||lookout).topY;
     const ladderWalk=toLip||deckStep;
@@ -28070,7 +28267,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(thirdPerson){
       let camDist=aiming?1.80:2.30, shOff=.42;
       const cy_=Math.cos(S.yaw), sy_=Math.sin(S.yaw), cp_=Math.cos(S.pitch), sp_=Math.sin(S.pitch);
-      const pivY=S.py+(S.crouch?1.18:1.56);
+      const pivY=S.py+(S.crouch?1.18:1.56)-.43*sitBlend;
       const inCab=!S.inBunker&&insideCabin(S.px,S.pz);
       const room=!S.inBunker&&floorAt(S.px,S.pz);
       const inTowerCab=!S.inBunker&&(S.climbed||climbState&&ascent?.down)&&!activeTower&&Math.abs(S.px-TOWER.x)<2.1&&Math.abs(S.pz-TOWER.z)<2.1;
@@ -28124,7 +28321,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           for(let j=1;j<=16;j++){
             const k=j/16,x=S.px+dx*k,y=pivY+dy*k,z=S.pz+dz*k;
             const f=floorAt(x,z);
-            if((f?.roof&&pivY<f.y+EAVE&&y>=f.y+EAVE-.18&&!inHatch(f,x,z))||nearBoxes(x,z).some(b=>b.house&&y<=b._gy+b.h+.14&&
+            if((f?.roof&&pivY<f.y+EAVE&&y>=f.y+EAVE-.18&&!inHatch(f,x,z))||nearBoxes(x,z).some(b=>b!==seat?.o.cols[0]&&b.house&&y<=b._gy+b.h+.14&&
               Math.abs((x-b.x)*b.cos-(z-b.z)*b.sin-b.cx)<b.hx+.14&&Math.abs((x-b.x)*b.sin+(z-b.z)*b.cos-b.cz)<b.hz+.14)){
               tx=S.px+dx*(k-.0625);ty=pivY+dy*(k-.0625);tz=S.pz+dz*(k-.0625);break;
             }
@@ -28192,7 +28389,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(S.swimming) playerFaceYaw+=clamp(dYaw*swimEase,-5*dt,5*dt);
         else playerFaceYaw+=useTrueFP?dYaw:dYaw*Math.min(1,dt*(bowDraw?18:12));
         playerModel.group.position.set(S.px,S.py,S.pz);
-        playerModel.group.rotation.y=playerFaceYaw;
+        playerModel.group.rotation.y=seat?seat.o.rot:playerFaceYaw;
         if(thirdPerson&&chill>0&&!godMode){
           const quiver=.016*chill*Math.sin(elapsed*64);
           playerModel.group.position.x+=quiver*Math.cos(playerFaceYaw);
@@ -28277,7 +28474,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             setBoneCharBasis(lowerBone, lDir, zHintLower, blend);
           };
           /* Smooth skeletal crouch with dynamic ankle ground-pinning so boots never sink */
-          if(crouchBlend>0.005&&!climbState&&!S.swimming){
+          if(sitBlend>0){
+            const k=sitBlend*sitBlend*(3-2*sitBlend);
+            for(const side of ["l","r"]){
+              rotChar(bn[side+"UpLeg"],1,0,0,-1.52*k);
+              rotChar(bn[side+"Leg"],1,0,0,1.52*k);
+              rotChar(bn[side+"Fore"],1,0,0,-.66*k);
+            }
+            rotChar(bn.spine,1,0,0,.12*k+.24*Math.sin(k*Math.PI));
+            gm.position.y-=.43*k;
+          }else if(crouchBlend>0.005&&!climbState&&!S.swimming){
             const cb=crouchBlend;
             if(bn.spine) rotChar(bn.spine,1,0,0,0.24*cb);
             if(bn.spine2) rotChar(bn.spine2,1,0,0,0.18*cb);
@@ -29022,17 +29228,18 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(!running||ended)return false;
     try{
       localStorage.setItem(slotKey(settings.slot),JSON.stringify({
-        worldId,layout:oldValley?1:2,S,platform:packTower(),extra:saveWorld(),res:resources.map(packResource),
+        worldId,layout:oldValley?1:2,S:seat?{...S,px:seat.x,pz:seat.z}:S,platform:packTower(),extra:saveWorld(),res:resources.map(packResource),
         forestTimber:sublogs.filter(l=>l.isForestLog).map(l=>l.left),
         timber:sublogs.filter(l=>!l.isForestLog&&l.left>0).map(l=>[l.x,l.z,l.group.rotation.y,l.left]),
-        fires:fires.filter(f=>!f.permanent).map(f=>[f.x,f.z,f.life,f.roasts.map(packRoast)]),
+        furnishings:furnishings.map(o=>[o.id,o.x,o.z,o.rot,o.inv,o.fire?.life,o.fire?.roasts.map(packRoast)]),
+        fires:fires.filter(f=>!f.permanent&&!f.hearth).map(f=>[f.x,f.z,f.life,f.roasts.map(packRoast)]),
         houses:packHouses(),
         shel:shelters.map(s=>[s.x,s.z,s.rot]),
         an:animals.map(a=>[a.alive?1:0,a.hp,a.group.position.x,a.group.position.z,a.tame?1:0,a.carcass?1:0,a.looted?1:0,a.cmd||"follow",a.stayX||0,a.stayZ||0,Number.isFinite(a.lastMealSlot)?a.lastMealSlot:0,a.hungry?1:0,a.hungryT||0]),
         sv:savages.map(s=>[s.alive?1:0,s.hp,s.x,s.z,s.max,s.carcass?1:0,s.looted?1:0]),
         tr:traps.map(t=>[t.x,t.z,t.kind,t.rot||0,t.armed===false?0:1,t.caughtKind||null,t.cd||0,t.passiveT,t.charges,t.caughtAnimal?animals.indexOf(t.caughtAnimal):-1]),
         rk:racks.map(r=>[r.x,r.z,r.rot,r.items,r.dried,r.driedFish||0]),
-        bx:boxes.map(b=>[b.x,b.z,b.rot,b.inv||{}]),
+        bx:boxes.filter(b=>b.id!=="shelf").map(b=>[b.x,b.z,b.rot,b.inv||{}]),
         col:collectors.map(c=>[c.x,c.z,c.rot,c.water]),
         pt:pots.map(p=>[p.x,p.z,p.rot,p.water||0,p.boilT||0]),
         pal:palisades.map(p=>[p.x,p.z,p.rot,p.hp]), spk:defSpikes.map(s=>[s.x,s.z,s.rot]), gt:gates.map(g=>[g.x,g.z,g.rot,g.open?1:0]), wb:workbenches.map(w=>[w.x,w.z,w.rot]), bd:beds.map(b=>[b.x,b.z,b.rot,b.inBunker?1:0]),
@@ -29103,6 +29310,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     lorePickups.forEach(ln=>{ ln.g.visible=true; }); camH=1.7; bossRef=null; lastWinter=null; winterMix=0; TU.uWinter.value=0; $("touchCrouch")?.classList.remove("on");
     resources.forEach(r=>{ if(r.type!=="crate") restoreResource(r); });
     assignRadioPartsForNewGame();
+    seat=null;sitBlend=0;
+    for(const o of furnishings)if(o.id!=="shelf"){scene.remove(o.group);removeBoxColliders(o.cols);}
+    furnishings.length=0;
     fires.forEach(removeFire); fires.length=0;
     if(Number.isFinite(CITADEL.fireX)){ const cf=buildFire(CITADEL.fireX,CITADEL.fireZ,99999); cf.permanent=true; }
     clearHouses();
@@ -29237,6 +29447,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
       });
       restoreHouses(d.houses);
+      for(const v of Array.isArray(d.furnishings)?d.furnishings:[]){
+        if(!Array.isArray(v)||v.length<4||!BUILDS[v[0]]?.interior||!v.slice(1,4).every(Number.isFinite)||cabinFloorAt(v[1],v[2])<-900)continue;
+        const o=buildInterior(...v.slice(0,4));
+        if(o.inv&&v[4])o.inv={...v[4]};
+        if(o.fire){o.fire.life=safeNumber(v[5],0);restoreRoasts(o.fire,v[6]);}
+      }
       (Array.isArray(d.rk)?d.rk:[]).forEach(v=>{
         if(!Array.isArray(v)||v.length<3||!v.slice(0,3).every(Number.isFinite)) return;
         const rk=buildRack(v[0],v[1],v[2]);
@@ -29393,7 +29609,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       <div class="menu-meta">${MODES[settings.mode]} · ${DIFFS[settings.diff].n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>
-      <small class="menu-version">Version: Beta 0.7</small>`;
+      <small class="menu-version">Version: Beta 0.8</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>showStoryIntro());
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
