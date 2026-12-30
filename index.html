@@ -17686,6 +17686,31 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     return false;
   }
+  const supportGeo=new THREE.BoxGeometry(1,1,1);
+  function extendFoundation(g,id,depth,preview){
+    const stone=id==="stonebase",extra=depth-1.9;
+    let supports=g.getObjectByName("foundationSupports");
+    if(extra<=0){if(supports)supports.visible=false;return;}
+    if(!supports){
+      supports=new THREE.Group();supports.name="foundationSupports";g.add(supports);
+      const mat=preview||(stone?M.stone:matDarkTimber);
+      if(stone)mesh(supportGeo,mat,supports,!preview).scale.set(3.78,1,3.78);
+      else for(const u of [-1.78,1.78])for(const v of [-1.78,1.78]){
+        const leg=mesh(supportGeo,mat,supports,!preview);
+        leg.scale.set(.31,1,.31);leg.position.set(u,0,v);
+      }
+    }
+    supports.visible=true;supports.scale.y=extra+.1;supports.position.y=-1.9-supports.scale.y/2;
+  }
+  function foundationGround(x,z,c,s){
+    let high=-Infinity,low=Infinity;
+    for(let u=-2;u<=2;u+=2)for(let v=-2;v<=2;v+=2){
+      const wx=x+u*c+v*s,wz=z-u*s+v*c;
+      const h=playerGroundY(wx,wz),surface=surfaceY(wx,wz);
+      high=Math.max(high,h,surface);low=Math.min(low,h,surface);
+    }
+    return {high,low};
+  }
   function housePart(id,p,open=false){
     const g=houseModel(id,p.width,p.length);
     g.position.set(p.x,p.y,p.z);g.rotation.y=p.rot;scene.add(g);
@@ -17693,6 +17718,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const part=BUILDS[id].part;
     if(part==="base"){
       a.c=Math.cos(a.rot);a.s=Math.sin(a.rot);a.walls=[null,null,null,null];a.roof=null;
+      extendFoundation(g,id,p.depth??(a.y-foundationGround(a.x,a.z,a.c,a.s).low));
+      for(const r of cutRoots){
+        const dx=r.x-a.x,dz=r.z-a.z;
+        const du=Math.max(0,Math.abs(dx*a.c-dz*a.s)-HALF_BAY);
+        const dv=Math.max(0,Math.abs(dx*a.s+dz*a.c)-HALF_BAY);
+        if(Math.hypot(du,dv)<.42*(r.scale||1))buryStump(r);
+      }
       houses.push(a);indexFloors();
     }else if(part==="span"){
       Object.assign(a,{floors:p.floors,width:p.width,length:p.length});
@@ -17807,22 +17839,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const u=BAY*Math.round((dx*snap.c-dz*snap.s)/BAY),v=BAY*Math.round((dx*snap.s+dz*snap.c)/BAY);
       Object.assign(p,floorPoint(snap,u,v),{rot:snap.rot,y:snap.y});
       if(!u&&!v)return {...p,reason:"Floor already built · aim past the edge"};
-      if(u&&v)return {...p,reason:"Extend from a side, not a corner"};
     }
     const c=Math.cos(p.rot),s=Math.sin(p.rot);
-    let high=-Infinity,low=Infinity;
-    for(let u=-2;u<=2;u+=2)for(let v=-2;v<=2;v+=2){
-      const wx=p.x+u*c+v*s,wz=p.z-u*s+v*c;
-      const h=playerGroundY(wx,wz);
-      high=Math.max(high,h,surfaceY(wx,wz));low=Math.min(low,h);
-    }
-    if(!snap)p.y=Math.max(high+.38,lake.position.y+.12);
     x=p.x;z=p.z;
-    if(lake.position.y-low>=SWIM_ENTER||Math.hypot(x,z)>RADIUS-8)return {...p,reason:"Stay inside the island and above swimming depth"};
-    if(high>p.y-.085||p.y-low>1.93)return {...p,reason:"Terrain too steep for this floor"};
+    if(Math.hypot(x,z)>RADIUS-3)return {...p,reason:"Stay inside the island"};
+    const {high,low}=foundationGround(x,z,c,s);
+    if(!snap)p.y=Math.max(high+.38,lake.position.y+.12);
+    p.depth=p.y-low;
     if(dist(x,z,HELI.x,HELI.z)<13||dist(x,z,CITADEL.x,CITADEL.z)<CITADEL.r+3||
-       dist(x,z,BUNKER.x,BUNKER.z)<8||dist(x,z,CABIN.x,CABIN.z)<9||dist(x,z,TOWER.x,TOWER.z)<8||
-       dist(x,z,SPAWN.x,SPAWN.z)<5)return {...p,reason:"Leave this landmark clear"};
+       dist(x,z,BUNKER.x,BUNKER.z)<8||dist(x,z,CABIN.x,CABIN.z)<9||dist(x,z,TOWER.x,TOWER.z)<8)return {...p,reason:"Leave this landmark clear"};
     for(const f of houses){
       if(dist(x,z,f.x,f.z)>5.7)continue;
       if(overlapsBox(x,z,p.rot,1.999,1.999,{...f,cos:f.c,sin:f.s,cx:0,cz:0,hx:2,hz:2}))
@@ -17838,7 +17863,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     };
     for(let i=Math.floor((x-6)/COL_CELL);i<=Math.floor((x+6)/COL_CELL);i++)
       for(let j=Math.floor((z-6)/COL_CELL);j<=Math.floor((z+6)/COL_CELL);j++)
-        for(const a of colGrid.get(_colKey(i,j))||emptyBin)if(a.radius>0&&touches(a,a.radius+.12))
+        for(const a of colGrid.get(_colKey(i,j))||emptyBin)if(a.radius>0&&a.stumpTop==null&&touches(a,a.radius+.12))
           return {...p,reason:"Clear the floor of obstacles"};
     if(nearby(x,z).some(r=>["bush","crate","totem"].includes(r.type)&&touches(r,.52))||traps.some(t=>touches(t,1)))
       return {...p,reason:"Keep bushes, loot and traps clear"};
@@ -19894,7 +19919,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   /* ---- Construcții cu fantomă ---- */
   const BUILDS={
     foundation:{part:"base",name:"Timber Foundation",cost:{wood:6},size:[4,.4,4],desc:"A level 4 m deck on timber piers. Aim beside it to extend the floor."},
-    stonebase:{part:"base",name:"Stone Foundation",cost:{stone:7,wood:1},size:[4,.4,4],desc:"A 4 m stone plinth. Snaps to timber and stone floors in walkable shallows or on land."},
+    stonebase:{part:"base",name:"Stone Foundation",cost:{stone:7,wood:1},size:[4,.4,4],desc:"A 4 m stone plinth. Snaps to timber and stone floors, even on steep slopes."},
     wall:{part:"wall",name:"Timber Wall",cost:{wood:4},size:[4,2.8,.24],desc:"A solid wall. Aim at a foundation edge or rotate to switch sides."},
     windowwall:{part:"wall",name:"Window Wall",cost:{wood:4,stone:1},size:[4,2.8,.24],desc:"A framed four-pane window with a view from inside your base."},
     halfwall:{part:"wall",name:"Half Wall",cost:{wood:2},size:[4,1.13,.24],desc:"Low cover for a porch. Too short to support a roof."},
@@ -20214,6 +20239,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       ghost.userData.span=null;
     }
     ghost.scale.y=p.target?.g?.scale.y??(b.part==="stairs"&&p.floor?Math.max(.1,(p.floor.y+DECK_TOP-p.y)/DECK_TOP):1);
+    if(b.part==="base")extendFoundation(ghost,buildMode,p.depth??0,ghost.userData.ghostMat);
     ghost.userData.spot=p;
     const _gy=p.y??(S.inBunker ? bunkerFloorY : Math.max(heightAt(p.x,p.z),cabinFloorAt(p.x,p.z)));
     ghost.position.set(p.x,_gy,p.z);
@@ -23062,7 +23088,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     let y=terraceSupport(x,z);
     for(const r of cutRoots){
       const c=r.col;
-      if(!c||S.py<c.stumpTop-.025)continue;
+      if(c?.stumpTop==null||S.py<c.stumpTop-.025)continue;
       if((x-c.x)**2+(z-c.z)**2<(c.radius+.32)**2)y=Math.max(y,c.stumpTop);
     }
     for(const b of nearBoxes(x,z)){
@@ -23082,9 +23108,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     return y;
   }
+  // A negative deadline persists even after dismantling the foundation.
+  const BURIED_ROOT=-1;
+  function buryStump(r){
+    r.growAt=BURIED_ROOT;
+    scene.remove(r.stump);
+    if(r.col){r.col.radius=0;delete r.col.stumpTop;}
+    if(!r.falling)cutRoots.delete(r);
+  }
   function renewTrees(){
     for(const r of cutRoots){
-      if(S.time<r.growAt)continue;
+      if(r.growAt===BURIED_ROOT||S.time<r.growAt)continue;
       restoreResource(r);
       // A player who waited on the stump must not be enclosed by a new trunk.
       if(r.col&&!S.inBunker&&!devFly){
@@ -23181,6 +23215,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       alignTimber(r,ang);
       if(ang>=Math.PI/2-.002){
         r.type="log"; r.left=4; r.max=4; r.falling=0; Aud.treeLanded(r);
+        if(r.growAt===BURIED_ROOT)cutRoots.delete(r);
 
         const hCnt=Math.random()<0.45?2:1;
         spawnDrop("herb", r.x+(Math.random()-.5)*1.4, r.z+(Math.random()-.5)*1.4, hCnt);
@@ -29396,13 +29431,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const left0=Array.isArray(v)?v[0]:v, type=Array.isArray(v)?v[1]:null;
         if(type==="log"&&r.type==="tree"){
           const deadline=Number.isFinite(v[4])?v[4]:S.time+DAY;
-          if(deadline<=S.time)return;
+          if(deadline!==BURIED_ROOT&&deadline<=S.time)return;
 
           r.type="log"; r.max=4;
           const fd=Array.isArray(v)&&Number.isFinite(v[3])?v[3]:0;
           r.fallDir=fd;
           if(r.inst&&!r.group) materializeInstTree(r);
           leaveStump(r,deadline);alignTimber(r,Math.PI/2);
+          if(deadline===BURIED_ROOT)buryStump(r);
         }
         if(r.type==="crate"&&type==="crate"&&Array.isArray(v)&&v[2]!==undefined){ r.hasPart=r.part=!!v[2]; if(r.radioProp) r.radioProp.visible=!!r.part; }
         const left=Number(left0);
@@ -29609,7 +29645,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       <div class="menu-meta">${MODES[settings.mode]} · ${DIFFS[settings.diff].n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>
-      <small class="menu-version">Version: Beta 0.8</small>`;
+      <small class="menu-version">Version: Beta 0.9</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>showStoryIntro());
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
