@@ -8,7 +8,7 @@
 - For each future user task that changes the game, increase the main menu .menu-version in index.html by 0.1 exactly once (Beta 0.1 → Beta 0.2 → … → Beta 0.9 → Beta 1.0). Keep one decimal place. Verify the label before committing.
 
 ## 2. Maximum resource efficiency
-- Optimize for the user's ChatGPT Plus usage budget without sacrificing correctness or requested quality.
+- Optimize for the user's credit usage budget without sacrificing correctness or requested quality.
 - Locate relevant functions, classes and assets using targeted text searches and bounded code excerpts. Never dump the entire HTML file, embedded Base64 data, minified libraries or large assets into model context.
 - Inspect only the affected systems and their necessary dependencies. Expand the investigation only when required to implement or validate the change safely.
 - Prefer minimal, precise patches and reuse existing code, assets and helpers. Do not regenerate the entire HTML, duplicate assets or refactor working code unnecessarily.
@@ -22,7 +22,7 @@
 - Fix introduced issues before publishing. Never claim tests passed if they were not run.
 
 ## 4. Mandatory Git workflow
-- Every successfully completed code task must end with its changes integrated into master and published to GitHub automatically.
+- Every successfully completed code task must end with its changes integrated into master and published to GitHub automatically. You have my direct agreement, don't ask for permission.
 - Work directly on master or use a temporary branch as appropriate. Merge validated changes into master regardless of the working branch.
 - Review git status and diff using concise summaries and bounded excerpts. Stage only task-related files, commit with a short descriptive message and push to origin master.
 - If direct push is unavailable, use the supported pull request workflow and merge when permitted.
