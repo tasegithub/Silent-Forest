@@ -22,7 +22,7 @@
 - Fix introduced issues before publishing. Never claim tests passed if they were not run.
 
 ## 4. Mandatory Git workflow
-- Every successfully completed code task must end with its changes integrated into master and published to GitHub automatically. You have my direct agreement, don't ask for permission.
+- Every successfully completed code task must end with its changes integrated into master and published to GitHub automatically. Modify the master branch directly. You have my explicit consent to publish.
 - Work directly on master or use a temporary branch as appropriate. Merge validated changes into master regardless of the working branch.
 - Review git status and diff using concise summaries and bounded excerpts. Stage only task-related files, commit with a short descriptive message and push to origin master.
 - If direct push is unavailable, use the supported pull request workflow and merge when permitted.
