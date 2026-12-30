@@ -17712,7 +17712,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     return {high,low};
   }
   function housePart(id,p,open=false){
-    const g=houseModel(id,p.width,p.length);
+    const g=id==="spanroof"?spanModel(p):houseModel(id,p.width,p.length);
     g.position.set(p.x,p.y,p.z);g.rotation.y=p.rot;scene.add(g);
     const a={id,x:p.x,y:p.y,z:p.z,rot:p.rot,g,cols:[]};
     const part=BUILDS[id].part;
@@ -17727,11 +17727,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       houses.push(a);indexFloors();
     }else if(part==="span"){
-      Object.assign(a,{floors:p.floors,width:p.width,length:p.length});
+      Object.assign(a,{floors:p.floors,width:p.width,length:p.length,sections:p.sections,rate:p.rate});
       for(const f of a.floors)f.roof=a;
     }else if(part==="stairs"){
       p.floor.stairs=a;
-      a.top=p.floor.y+DECK_TOP;
+      a.top=p.top;
       g.scale.y=(a.top-a.y)/DECK_TOP;
       if(id==="stairs")setHatch(p.floor,true);
       stairsList.add(a);
@@ -17791,8 +17791,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     return houses.map(f=>{
       const roof=f.roof,stairs=f.stairs;
       const span=roof?.floors?.[0]===f?roof.floors.map(a=>indices.get(a)):null;
-      return [f.id,f.x,f.y,f.z,f.rot,roof&&[roof.id,roof.rot,span],
-        f.walls.map(w=>w&&[w.id,+!!w.open]),stairs&&[stairs.id,stairs.rot]];
+      return [f.id,f.x,f.y,f.z,f.rot,roof&&[roof.id,roof.rot,span,roof.rate],
+        f.walls.map(w=>w&&[w.id,+!!w.open]),stairs&&[stairs.id,stairs.rot,stairs.top-f.y]];
     });
   }
   function restoreHouses(data){
@@ -17813,10 +17813,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const roof=v[5],st=v[7];
       if(roof?.[0]==="spanroof"&&Array.isArray(roof[2])&&Number.isFinite(roof[1])){
         const floors=roof[2].map(i=>loaded.get(data[i]));
-        if(floors.length&&floors.every(a=>a&&!a.roof))housePart("spanroof",spanBounds(floors,roof[1]));
+        if(floors.length&&floors.every(a=>a&&!a.roof))housePart("spanroof",spanBounds(floors,roof[1],roof[3]===12?12:6));
       }
-      if(st&&BUILDS[st[0]]?.part==="stairs"&&Number.isFinite(st[1])&&f.roof?.id==="flatroof")
-        housePart(st[0],stairPose(f,st[0],st[1]));
+      if(st&&BUILDS[st[0]]?.part==="stairs"&&Number.isFinite(st[1])&&(f.roof?.id==="flatroof"||st[0]==="outstairs"&&Number.isFinite(st[2])))
+        housePart(st[0],stairPose(f,st[0],st[1],st[2]));
     }
   }
 
@@ -17869,7 +17869,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       return {...p,reason:"Keep bushes, loot and traps clear"};
     return {...p,ok:true};
   }
-  function spanBounds(floors,rot){
+  function spanBounds(floors,rot,rate=BUILDS.spanroof.cost.wood){
     const c=Math.cos(rot),s=Math.sin(rot);
     let left=Infinity,right=-Infinity,front=Infinity,back=-Infinity;
     for(const f of floors){
@@ -17877,43 +17877,93 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       left=Math.min(left,u);right=Math.max(right,u);front=Math.min(front,v);back=Math.max(back,v);
     }
     const u=(left+right)/2,v=(front+back)/2;
-    return {x:u*c+v*s,z:v*c-u*s,y:floors[0].y,rot,floors,
-      width:Math.round(right-left)+BAY,length:Math.round(back-front)+BAY};
+    const width=Math.round(right-left)+BAY,length=Math.round(back-front)+BAY;
+    const sections=[];
+    if(width*length===floors.length*BAY*BAY){
+      sections.push([0,0,width,length]);
+    }else{
+      // Join identical runs on consecutive rows into one pitched section.
+      const rows=new Map(),active=new Map();
+      for(const f of floors){
+        const col=Math.round((f.x*c-f.z*s-left)/BAY),row=Math.round((f.x*s+f.z*c-front)/BAY);
+        if(!rows.has(row))rows.set(row,[]);
+        rows.get(row).push(col);
+      }
+      for(const row of [...rows.keys()].sort((a,b)=>a-b)){
+        const cols=rows.get(row).sort((a,b)=>a-b);
+        for(let i=0;i<cols.length;i++){
+          const start=cols[i];
+          while(cols[i+1]===cols[i]+1)i++;
+          const end=cols[i],key=start+":"+end,prev=active.get(key);
+          if(prev&&prev.row===row-1){
+            prev.section[1]+=HALF_BAY;prev.section[3]+=BAY;prev.row=row;
+          }else{
+            const section=[(start+end)*HALF_BAY-(width-BAY)/2,row*BAY-(length-BAY)/2,(end-start+1)*BAY,BAY];
+            sections.push(section);active.set(key,{row,section});
+          }
+        }
+      }
+    }
+    return {x:u*c+v*s,z:v*c-u*s,y:floors[0].y,rot,floors,width,length,sections,rate};
+  }
+  function spanModel(span){
+    const group=new THREE.Group();
+    for(const [x,z,w,l] of span.sections){
+      const section=houseModel("spanroof",w,l);
+      section.position.set(x,0,z);group.add(section);
+    }
+    return group;
   }
   function spanSpot(p){
     if(p.floor.roof)return {...p,reason:"Roof already built"};
-    const seen=new Set([p.floor]);
-    let supported=false;
-    for(const a of seen){
-      let walls=0;
-      for(let i=0;i<4;i++){
-        const n=adjacentFloor(a,i),w=wallOn(a,i);
-        if(n&&!n.roof)seen.add(n);
-        if(w&&w.id!=="halfwall"&&++walls>=2)supported=true;
+    // Flood each room through open edges. Cross partitions only from enclosed rooms.
+    const pending=new Set([p.floor]),visited=new Set(),floors=[];
+    for(const seed of pending){
+      if(visited.has(seed))continue;
+      const room=new Set([seed]),neighbors=new Set();
+      let closed=true;
+      for(const a of room){
+        visited.add(a);
+        for(let i=0;i<4;i++){
+          const n=adjacentFloor(a,i),w=wallOn(a,i);
+          if(w&&w.id!=="halfwall"){
+            if(n&&!n.roof)neighbors.add(n);
+          }else if(!n||n.roof)closed=false;
+          else room.add(n);
+        }
       }
+      if(!closed)continue;
+      for(const a of room)floors.push(a);
+      for(const n of neighbors)pending.add(n);
     }
-    const span=spanBounds([...seen],p.rot);
-    if(span.width*span.length!==seen.size*BAY*BAY)return {...p,reason:"Complete a rectangle of unroofed floors"};
-    if(!supported)return {...p,reason:"Build two tall walls at one corner first"};
-    const cost={wood:6*seen.size},label="Grand Gable "+span.width/BAY+" × "+span.length/BAY+" · "+cost.wood+" wood";
+    if(!floors.length)return {...p,reason:"Enclose the house with full walls or doorways"};
+    const span=spanBounds(floors,p.rot);
+    const cost={wood:span.rate*floors.length},label="Grand Gable · "+floors.length+" bays · "+cost.wood+" wood";
     return {...p,...span,cost,label,ok:true,reason:canAfford(cost)?null:"Need "+cost.wood+" wood"};
   }
-  function stairPose(f,id,rot){
+  function stairPose(f,id,rot,rise=DECK_TOP){
     // Steps ascend along local -Z. Leave a landing inside and above the exterior wall.
     const outer=id==="outstairs",offset=outer?4.2:0;
     const s=Math.sin(rot),c=Math.cos(rot),x=f.x+s*offset,z=f.z+c*offset;
     const y=outer?playerGroundY(x+s*1.5,z+c*1.5):f.y;
-    return {x,y,z,rot,floor:f};
+    return {x,y,z,rot,floor:f,top:f.y+rise};
   }
   function stairBox(a){
     return {x:a.x,z:a.z,cx:0,cz:0,cos:Math.cos(a.rot),sin:Math.sin(a.rot),hx:.7,hz:1.5};
   }
   function stairSpot(id,f,edge){
-    const p={...stairPose(f,id,f.rot+edge*QUARTER),ok:false};
-    if(f.roof?.id!=="flatroof")return {...p,reason:"Build a flat roof first"};
+    const wall=wallOn(f,edge),deck=f.roof?.id==="flatroof";
+    const entrance=!wall||["doorway","door","braceddoor"].includes(wall.id);
+    const half=wall?.id==="halfwall";
+    const terrace=deck&&(S.pitch>.24||(!entrance&&!half));
+    const rise=id==="stairs"||terrace?DECK_TOP:half?1.13:0;
+    const p={...stairPose(f,id,f.rot+edge*QUARTER,rise),ok:false};
+    if(id==="stairs"&&!deck)return {...p,reason:"Build a flat roof first"};
     if(f.stairs)return {...p,reason:"Stairs already installed"};
     if(id==="outstairs"){
-      if(adjacentFloor(f,edge)||lake.position.y-p.y>=SWIM_ENTER||Math.abs(p.y-f.y)>1.9)
+      if(!rise&&!entrance)
+        return {...p,reason:"Choose an open edge, doorway or half wall"};
+      if(adjacentFloor(f,edge)||lake.position.y-p.y>=SWIM_ENTER||p.y>=p.top)
         return {...p,reason:"Choose a clear outer edge on walkable land"};
       if(colliders.some(c=>c.radius>0&&dist(c.x,c.z,p.x,p.z)<c.radius+1.6))
         return {...p,reason:"Clear obstacles by the stairs"};
@@ -17971,7 +18021,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const result={...p,x:target.x,z:target.z,rot:target.rot,target};
       if(target===f.stairs)return {...result,y:target.y,ok:true};
       if(target===f.roof&&furnishings.some(o=>floorAt(o.x,o.z)?.roof===target))return {...result,reason:"Dismantle indoor furniture first"};
-      if(target===f.roof&&f.stairs)return {...result,reason:"Remove the stairs first"};
+      if(target===wall&&wall.id==="halfwall"&&f.stairs&&Math.abs(f.stairs.top-f.y-1.13)<.01&&Math.cos(f.stairs.rot-wall.rot)>.99)
+        return {...result,reason:"Remove the stairs first"};
+      if(target===f.roof&&f.stairs&&f.stairs.top>f.y+EAVE)return {...result,reason:"Remove the stairs first"};
       if(target===f){
         if(f.roof||f.walls.some(Boolean))return {...result,reason:"Take down the roof and walls first"};
         if([...beds,...boxes,...racks,...workbenches,...furnishings].some(b=>floorAt(b.x,b.z)===f))
@@ -17982,6 +18034,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       return {...result,ok:true};
     }
+    if(f.stairs?.id==="outstairs"&&Math.abs(f.stairs.top-f.y)<.01&&
+       Math.cos(f.stairs.rot-f.rot-edge*QUARTER)>.99&&!["doorway","door","braceddoor"].includes(id))
+      return {...p,reason:"Leave the stair entrance clear or add a doorway"};
     if(!f.walls[edge]&&wall){f=adjacentFloor(f,edge);edge=(edge+2)%4;}
     Object.assign(p,edgePoint(f,edge),{floor:f,edge});
     if(wall&&!(wall.id==="doorway"&&(id==="door"||id==="braceddoor")))return {...p,reason:"Edge occupied · rotate to change sides"};
@@ -17992,7 +18047,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function placeHousePart(id,p){
     if(p.target){
       const t=p.target;
-      for(const [key,n] of Object.entries(BUILDS[t.id].cost))S.inv[key]+=Math.floor(n*(t.floors?.length||1)/2);
+      for(const [key,n] of Object.entries(t.floors?{wood:t.rate}:BUILDS[t.id].cost))S.inv[key]+=Math.floor(n*(t.floors?.length||1)/2);
       if(BUILDS[t.id].interior){
         scene.remove(t.group);removeBoxColliders(t.cols);
         furnishings.splice(furnishings.indexOf(t),1);
@@ -19926,9 +19981,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     doorway:{part:"wall",name:"Open Doorway",cost:{wood:3},size:[4,2.8,.24],desc:"An open passage between rooms. Fit a door later if needed."},
     door:{part:"wall",name:"Wooden Door",cost:{wood:5},size:[4,2.8,.24],desc:"Includes a frame. Fits an empty edge or an open doorway. Interact to swing it open."},
     braceddoor:{part:"wall",name:"Braced Door",cost:{wood:5,stone:2},size:[4,2.8,.24],desc:"A cross-braced door with iron straps and frame. Fits an edge or doorway."},
-    spanroof:{part:"span",name:"Grand Gable",cost:{wood:6},size:[4,1.5,4],desc:"One roof for a rectangle of connected bare floors. Rotate the ridge. Costs 6 wood per floor."},
+    spanroof:{part:"span",name:"Grand Gable",cost:{wood:12},size:[4,1.5,4],desc:"Covers all connected enclosed rooms. Use full walls or doorways around the perimeter. Costs 12 wood per floor."},
     stairs:{part:"stairs",name:"Indoor Stairs",cost:{wood:6},size:[1.4,3,3],desc:"Opens a stairwell in a flat roof. Rotate to choose the ascent. Look down to salvage."},
-    outstairs:{part:"stairs",name:"Outdoor Stairs",cost:{wood:6},size:[1.4,3,3],desc:"Walk up to a flat roof from outside. Rotate to choose a free outer edge. Look down to salvage."},
+    outstairs:{part:"stairs",name:"Outdoor Stairs",cost:{wood:6},size:[1.4,3,3],desc:"Aim at a foundation edge or half wall. Look up for a flat roof. Rotate to change sides. Look down to salvage."},
     flatroof:{part:"roof",name:"Flat Roof",cost:{wood:4},size:[4,.24,4],desc:"A walkable terrace. Add indoor or outdoor stairs. Build on two full-height walls or beside another roof."},
     gableroof:{part:"roof",name:"Gable Roof",cost:{wood:6},size:[4,1.5,4],desc:"Twin shingled slopes with enclosed ends. Rotate to align the ridge. Needs two walls or an adjacent roof."},
     hiproof:{part:"roof",name:"Hip Roof",cost:{wood:6,stone:1},size:[4,1.7,4],desc:"Four shingled slopes meet at a capped peak. Needs two walls or an adjacent roof."},
@@ -20227,10 +20282,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     const shape=p.target||p;
     if(shape.width&&shape.length){
-      const key=shape.width+":"+shape.length;
+      const key=JSON.stringify(shape.sections);
       if(ghost.userData.span!==key){
         ghost.clear();
-        const model=houseModel("spanroof",shape.width,shape.length);
+        const model=spanModel(shape);
         model.traverse(o=>{if(o.isMesh)o.material=ghost.userData.ghostMat;});
         ghost.add(model);ghost.userData.span=key;
       }
@@ -20238,7 +20293,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(b.part==="span"&&ghost.userData.span)ghost.clear();
       ghost.userData.span=null;
     }
-    ghost.scale.y=p.target?.g?.scale.y??(b.part==="stairs"&&p.floor?Math.max(.1,(p.floor.y+DECK_TOP-p.y)/DECK_TOP):1);
+    ghost.scale.y=p.target?.g?.scale.y??(b.part==="stairs"&&p.floor?Math.max(.001,(p.top-p.y)/DECK_TOP):1);
     if(b.part==="base")extendFoundation(ghost,buildMode,p.depth??0,ghost.userData.ghostMat);
     ghost.userData.spot=p;
     const _gy=p.y??(S.inBunker ? bunkerFloorY : Math.max(heightAt(p.x,p.z),cabinFloorAt(p.x,p.z)));
@@ -20258,7 +20313,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const b=BUILDS[buildMode], p=buildSpot(3);
     if(dist(p.x,p.z,HELI.x,HELI.z)<10){say('Keep the rescue landing zone clear.');return;}
     if(!p.ok){say(p.reason||(buildMode==="bed"?"Place the bed under a roof.":"Cannot build here."));return;}
-    if(p.target){placeHousePart(buildMode,p);exitBuild();return;}
+    if(p.target){placeHousePart(buildMode,p);updateBuild();return;}
     if(!canAfford(p.cost||b.cost)){ say(p.reason||"Not enough resources."); return; }
     pay(p.cost||b.cost);
     const fRot=p.rot??(S.yaw+buildRotOff);
@@ -29645,7 +29700,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       <div class="menu-meta">${MODES[settings.mode]} · ${DIFFS[settings.diff].n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>
-      <small class="menu-version">Version: Beta 0.9</small>`;
+      <small class="menu-version">Version: Beta 1.0</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>showStoryIntro());
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
