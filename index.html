@@ -7485,7 +7485,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       return key+i;
     }
     function footfall(key,weight){
-      const level=(key==="mud"?.1075:key==="snow"||key==="wood"?.27:key==="water"?.3:.35)*(S.crouch?.65:1);
+      const level=(key==="mud"?.1075:key==="snow"||key==="wood"?.216:key==="water"?.3:.28)*(S.crouch?.65:1);
       play(variant(key,5),weight*level*(.94+.12*sndRand()),.965,1.035,0,null,0,true);
     }
     // Blend successive contacts without cutting off samples already playing.
@@ -7535,13 +7535,13 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         }
         movementMix.set(key,incoming);
         for(const [name,weight] of movementMix){
-          if(name==="swim")play("swim",weight*(.28+.11*run),.86+.12*run,.98+.1*run,0,null,0,true);
+          if(name==="swim")play("swim",weight*.8*(.28+.11*run),.86+.12*run,.98+.1*run,0,null,0,true);
           else footfall(name,weight);
         }
       },
       shiver(level){play("shiver",.44+.45*level,.91,1.05);},
       swimStroke(fast){
-        play("swim", fast?.39:.28, fast?.98:.86, fast?1.08:.98);
+        play("swim", .8*(fast?.39:.28), fast?.98:.86, fast?1.08:.98);
       },
       chop(){ play("chop",.78,.90,1.08); },
       axeStrike(standing,finished){
@@ -26450,6 +26450,42 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
   }
   let gunKick=0,cyclingPump=false;
+  // Local torso half-width, height, half-length and head radius, before actor scaling.
+  const animalZones={
+    wolf:[.24,.94,.54,.21], bear:[.42,1.08,.61,.27], boar:[.29,.84,.39,.24],
+    deer:[.26,1.22,.62,.19], goat:[.24,1.04,.49,.18], rabbit:[.17,.46,.22,.14]
+  };
+  const hitSegment=new THREE.Line3(),hitCenter=new THREE.Vector3(),hitPoint=new THREE.Vector3();
+  const hitInverse=new THREE.Matrix4(),hitBody=new THREE.Box3(),hitRay=new THREE.Ray();
+  function impactFactor(e,start,end){
+    const group=e.group,zone=animalZones[e.kind],scale=e.base||e.baseScale||1;
+    const reach=(zone?1.8:1.1)*scale;
+    if(Math.abs(end.x-group.position.x)>reach||Math.abs(end.z-group.position.z)>reach)return 0;
+    group.updateWorldMatrix(true,false);
+    hitInverse.copy(group.matrixWorld).invert();
+    hitSegment.start.copy(start).applyMatrix4(hitInverse);
+    hitSegment.end.copy(end).applyMatrix4(hitInverse);
+    const head=e.headBone||e.headGroup;
+    if(head){
+      head.getWorldPosition(hitCenter).applyMatrix4(hitInverse);
+      if(!zone)hitCenter.y+=.09;
+      else if(e.kind==="boar"&&e.headBone){hitCenter.y-=.13;hitCenter.z+=.15;}
+      else hitCenter.z+=.07;
+    }else hitCenter.set(0,1.64,.04);
+    hitSegment.closestPointToPoint(hitCenter,true,hitPoint);
+    if(hitPoint.distanceToSquared(hitCenter)<=(zone?zone[3]:.205)**2)return 1;
+
+    // Stop the torso below the head so it cannot absorb a frontal headshot.
+    const w=zone?zone[0]:.45,l=zone?zone[2]:.36;
+    const top=zone?(e.headBone?zone[1]:Math.max(zone[1],hitCenter.y-.12)):hitCenter.y-.16;
+    hitBody.min.set(-w,.02,-l);
+    hitBody.max.set(w,top,l);
+    hitRay.origin.copy(hitSegment.start);
+    hitSegment.delta(hitRay.direction).normalize();
+    if(hitBody.containsPoint(hitRay.origin)||(hitRay.intersectBox(hitBody,hitPoint)&&
+       hitRay.origin.distanceToSquared(hitPoint)<=hitSegment.distanceSq()))return .7;
+    return 0;
+  }
   function shotDamage(g,d,humanoid){
     // Match a regular strike, including the fighter's bonus against human opponents.
     if(g===guns.rifle)return g.damage;
@@ -26473,23 +26509,23 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const advance=Math.max(0,(S.px-p.x)*dir.x+(eyeY-p.y)*dir.y+(S.pz-p.z)*dir.z);
     p.addScaledVector(dir,advance);
     const targets=[],pellets=g===guns.shotgun?7:1,spread=pellets>1?.047:0;
-    function candidate(e,x,y,z,r,h,human){
+    function candidate(e,x,y,z,r,human){
       const dx=x-p.x,dz=z-p.z;
       if(Math.abs(dx*dir.z-dz*dir.x)>r+spread*g.range||dx*dx+dz*dz>(g.range+r+1)**2)return;
-      targets.push({e,x,y,z,r,h,human,hits:0});
+      targets.push({e,x,y,z,human,hits:0});
     }
     for(const s of savages)if(s.alive&&s.group.visible){
       const scale=s.baseScale||1;
-      candidate(s,s.x,savageBaseY(s),s.z,.45*scale,1.97*scale,true);
+      candidate(s,s.x,savageBaseY(s),s.z,1.1*scale,true);
     }
     for(const a of animals)if(a.alive&&!a.tame&&a.group.visible){
       const v=a.group.position;
-      candidate(a,v.x,v.y,v.z,.74*a.base,1.84*a.base,false);
+      candidate(a,v.x,v.y,v.z,1.8*a.base,false);
     }
     const clear=()=>hasLineOfSight(S.px,eyeY,S.pz,p.x,p.y,p.z);
     // One centre pellet and an outer ring. Combine impacts before applying
     // health loss, so a single shell awards experience and alerts the group once.
-    const origin=p.clone(),ray=dir.clone();
+    const origin=p.clone(),ray=dir.clone(),previous=p.clone();
     for(let i=0;i<pellets;i++){
       if(i){
         const angle=i*Math.PI/3;
@@ -26504,6 +26540,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     function trace(){
       for(let t=.12;t<=g.range;t+=.12){
+        previous.copy(p);
         p.addScaledVector(ray,.12);
         if(p.y<=heightAt(p.x,p.z)+.05||projectileHitsSolid(p.x,p.y,p.z)){
           if(clear())sparks.burst(p.x,p.y,p.z,pellets===1?6:2);
@@ -26514,8 +26551,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           say("War horn destroyed. The citadel can no longer sound the alarm.",3500);return;
         }
         for(const a of targets){
-          if(p.y<a.y||p.y>a.y+a.h||(p.x-a.x)**2+(p.z-a.z)**2>a.r*a.r)continue;
-          if(clear())a.hits++;
+          const factor=impactFactor(a.e,previous,p);
+          if(!factor)continue;
+          if(clear())a.hits+=factor;
           return;
         }
       }
@@ -26925,7 +26963,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     return true;
   }
-  const projectileDirection=new THREE.Vector3();
+  const projectileDirection=new THREE.Vector3(),projectileStart=new THREE.Vector3();
   function updateArrows(dt){
     const hl=lvl("hunt");
     for(let i=arrows.length-1;i>=0;i--){
@@ -26944,14 +26982,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           break;
         }
         if(cutsDeck(ax0,ay0,az0,p.x,p.y,p.z)||projectileHitsSolid(p.x,p.y,p.z)){ Aud.chop(); stuck=true; break; }
+        projectileStart.set(ax0,ay0,az0);
         for(const a of animals){
           if(!a.alive||a.tame) continue;
-          const g=a.group.position;
-          if(Math.hypot(p.x-g.x,p.z-g.z)<.85*a.base&&Math.abs(p.y-(g.y+.9*a.base))<a.base){
+          const g=a.group.position,factor=impactFactor(a,projectileStart,p);
+          if(factor){
             const bBase=ar.kind==="spear"?([0,6.0,8.5,12.0][ar.tier||1]||6.0):([0,3.2,5.2,7.8][ar.tier||1]||3.2);
             embedProjectileInEntity(ar,a);
             const aMult=ar.fire?2.0:ar.kind==="spear"?1:.75;
-            damageAnimal(a,(bBase+(hl-1)*.6)*aMult*(ar.pow||1),"bow",ar.kind==="spear"?"spear":"bow");
+            damageAnimal(a,(bBase+(hl-1)*.6)*aMult*(ar.pow||1)*factor,"bow",ar.kind==="spear"?"spear":"bow");
             if(ar.fire){ a.fireVisT=Math.max(a.fireVisT||0,2.5); if(typeof sparks!=="undefined") sparks.burst(g.x,g.y+.9*a.base,g.z,8); }
               if(ar.poison)venom(a);
             embedded=true; break;
@@ -26960,8 +26999,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(embedded) break;
         for(const sv of savages){
           if(!sv.alive) continue;
-          const svSc=sv.baseScale||1, svBaseY=savageBaseY(sv);
-          if(p.y>svBaseY+.04&&Math.hypot(p.x-sv.x,p.z-sv.z)<.85*svSc&&Math.abs(p.y-(svBaseY+1.0*svSc))<1.12*svSc){
+          const factor=impactFactor(sv,projectileStart,p);
+          if(factor){
+            const svBaseY=savageBaseY(sv);
             const bBase=ar.kind==="spear"?([0,4.2,6.2,9.0][ar.tier||1]||4.2):([0,3.2,4.8,6.8][ar.tier||1]||3.2);
             if(sv.role==="boss"&&ar.kind==="arrow"){
               sv.shieldT=.55;sv.aggro=Math.max(sv.aggro,8);
@@ -26971,7 +27011,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             }
             embedProjectileInEntity(ar,sv);
             const spMult=ar.fire?2.0:ar.kind==="spear"?1:.75;
-            damageSavage(sv,(bBase+(hl-1)*.45)*spMult*(ar.pow||1),"bow",ar.kind==="spear"?"spear":"bow");
+            damageSavage(sv,(bBase+(hl-1)*.45)*spMult*(ar.pow||1)*factor,"bow",ar.kind==="spear"?"spear":"bow");
             if(ar.fire){ sv.fireVisT=Math.max(sv.fireVisT||0,2.6); if(typeof sparks!=="undefined") sparks.burst(sv.x,svBaseY+1.2,sv.z,10); }
               if(ar.poison)venom(sv);
             embedded=true; break;
@@ -33548,7 +33588,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 3.3</small>`;
+      <small class="menu-version">Version: Beta 3.4</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
