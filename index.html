@@ -6832,8 +6832,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   const steelAxeDamage=4.2;
   const guns={
     pistol:{name:"9mm Pistol",ammo:"round9",damage:steelAxeDamage,range:60,delay:.32,zoom:1.45,batch:8,cost:{stone:2,wood:1,bone:1}},
-    rifle:{name:"Sniper Rifle",ammo:"rifleAmmo",damage:6,range:128,delay:1.35,zoom:4,batch:4,cost:{stone:3,wood:2,bone:2}},
-    shotgun:{name:"Shotgun",ammo:"shell",damage:2*steelAxeDamage,range:26,delay:.92,zoom:1.25,batch:4,cost:{stone:3,wood:1,hide:1}}
+    rifle:{name:"Sniper Rifle",ammo:"rifleAmmo",damage:12,range:128,delay:1.35,zoom:4,batch:4,cost:{stone:3,wood:2,bone:2}},
+    shotgun:{name:"Shotgun",ammo:"shell",damage:4*steelAxeDamage,range:26,delay:.92,zoom:1.25,batch:4,cost:{stone:3,wood:1,hide:1}}
   };
   const gunKeys=Object.keys(guns);
   const ammoNames={round9:"9mm Rounds",rifleAmmo:"Rifle Rounds",shell:"Shotgun Shells"};
@@ -15740,7 +15740,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(oz==="gate"&&sz==="outer_patrol"&&dist(o.x,o.z,src.x,src.z)>22) continue;
       }
       if(dist(o.x,o.z,src.x,src.z)<rad){
-        o.lastSeenX=tx; o.lastSeenZ=tz; o.investigateT=Math.max(o.investigateT||0,12);
+        const invT=Math.max(12,Math.min(28,dist(o.x,o.z,tx,tz)/4.2));
+        o.lastSeenX=tx; o.lastSeenZ=tz; o.investigateT=Math.max(o.investigateT||0,invT);
       }
     }
   }
@@ -21819,8 +21820,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   const ITEM_DESC={
     metalSword:"The Guardian’s metal sword. Deals 10% more damage than the Steel Axe. Equip to slash or block.",
     pistol:"The flight officer’s sidearm. A shot hits as hard as a steel axe. Uses 9mm rounds.",
-    rifle:"A long-range rifle with a 4× scope. Deals 6 damage. Hold aim to look through the scope.",
-    shotgun:"A close-range pump shotgun. Up to twice the Steel Axe’s damage within 4 m. Loses power with distance.",
+    rifle:"A long-range rifle with a 4× scope. Deals 12 damage. Hold aim to look through the scope.",
+    shotgun:"A close-range pump shotgun. Up to four times the Steel Axe’s damage within 4 m. Loses power with distance.",
     round9:"Pistol ammunition. Search chests or make a batch of eight at the workbench.",
     rifleAmmo:"Sniper ammunition. Make four rounds at a workbench.",
     shell:"Shotgun ammunition. Make four shells at a workbench.",
@@ -25829,10 +25830,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       else if(!a.tame && (src==="bow"||src==="gun") && (_pInWater || S.climbed || (a.waterFleeT||0)>0 || (a.waterRetreatT||0)>0)){
         a.waterFleeT=9.0; a.pursuing=false; a.returningHome=true; a.rage=0;
       } else {
-        a.rage=16;
+        const shotD=dist(a.group.position.x,a.group.position.z,S.px,S.pz);
+        a.rage=Math.max(a.rage||0,Math.min(28,Math.max(16,shotD/4.5)));
         if(a.isCabinGuard && !_pInWater){ a.pursuing=true; a.returningHome=false; }
       }
-      if(!godMode&&(a.kind==="deer"||a.kind==="goat"||a.kind==="rabbit")) a.fleeT=10;
+      if(!godMode&&(a.kind==="deer"||a.kind==="goat"||a.kind==="rabbit")){
+        a.fleeT=Math.max(a.fleeT||0,10);
+        if(a.kind==="deer"||a.kind==="goat"){
+          const hRad=a.kind==="deer"?30:22, hT=a.kind==="deer"?6.5:5.5;
+          for(const o of animals){ if(o!==a&&o.alive&&o.kind===a.kind&&dist(o.group.position.x,o.group.position.z,a.group.position.x,a.group.position.z)<hRad) o.fleeT=Math.max(o.fleeT||0,hT); }
+        }
+      }
       Aud.weaponHit(weapon);
       spawnBlood(a.group.position.x,a.group.position.y+.75*a.base,a.group.position.z,14);
     }
@@ -25879,10 +25887,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(src!=="fire"){
       const _pInWater=S.swimming||heightAt(S.px,S.pz)<-0.60;
       if(godMode){ s.aggro=0; }
-      else if(src==="bow" && _pInWater && s.role!=="archer"&&s.role!=="boss"&&s.role!=="bunkerBoss" && s.perchY==null){
+      else if((src==="bow"||src==="gun") && _pInWater && s.role!=="archer"&&s.role!=="boss"&&s.role!=="bunkerBoss" && s.perchY==null){
         s.waterFleeT=8.5; s.aggro=0; s.investigateT=0;
       } else {
-        s.aggro=Math.max(s.aggro,16); s.provokedT=18; s.lastSeenX=S.px; s.lastSeenZ=S.pz; s.investigateT=12; alertSavageSquad(s,S.px,S.pz,26);
+        const shotD=dist(s.x,s.z,S.px,S.pz);
+        const reactT=Math.max(18,Math.min(34,shotD/3.8));
+        s.aggro=Math.max(s.aggro,Math.max(16,reactT-2)); s.provokedT=Math.max(s.provokedT||0,reactT); s.lastSeenX=S.px; s.lastSeenZ=S.pz; s.investigateT=Math.max(s.investigateT||0,Math.max(12,reactT-4)); alertSavageSquad(s,S.px,S.pz,26);
       }
       Aud.weaponHit(weapon);
       spawnBlood(s.x,savageBaseY(s)+1.05*(s.baseScale||1),s.z,15);
@@ -27026,7 +27036,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const openReach=d>5.5||clearPath(ax,az,S.px,S.pz,.08);
       const groundContact=openReach&&Math.abs(S.py-a.group.position.y)<1.6;
       g.visible=!S.inBunker&&(a.tame||gunInHand()===guns.rifle&&viewD<135||viewD<(a.isCabinGuard||a.kind==="bear"?140:a.kind==="rabbit"?70:a.kind==="goat"?90:100));
-      if(!g.visible&&viewD>110&&!a.rage&&!a.chase&&!a.tame&&!a.burning&&!a.fireVisT&&!a.isCabinGuard){
+      if(!g.visible&&viewD>110&&!a.rage&&!a.chase&&!a.fleeT&&!a.waterFleeT&&!a.tame&&!a.burning&&!a.fireVisT&&!a.isCabinGuard){
         dt+=a._aiDt||0;if(dt<.12){a._aiDt=dt;continue;}
       }else dt+=a._aiDt||0;
       a._aiDt=0;
@@ -27256,10 +27266,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
         if(nf){ dx=ax-nf.x; dz=az-nf.z; sp=6.8; busy=true; }
         else if(torchOn&&d<13){ dx=ax-S.px; dz=az-S.pz; sp=6.6; busy=true; }
-        else if(!godMode&&(a.fleeT>0||d<(S.crouch?7.0:19))&&!S.climbed){
+        else if(!godMode&&(a.fleeT>0||a.waterFleeT>0||(!S.climbed&&d<(S.crouch?7.0:19)))){
           dx=ax-S.px+Math.sin(elapsed*1.8+a.homeX)*2.2;
           dz=az-S.pz+Math.cos(elapsed*1.8+a.homeZ)*2.2;
-          sp=a.fleeT>0?7.6:6.6; busy=true;
+          sp=a.fleeT>0||a.waterFleeT>0?7.6:6.6; busy=true;
         }
       } else if(a.kind==="goat"){
         a.fleeT=Math.max(0,(a.fleeT||0)-dt);
@@ -27272,10 +27282,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
         if(nf){ dx=ax-nf.x; dz=az-nf.z; sp=6.2; busy=true; }
         else if(torchOn&&d<11){ dx=ax-S.px; dz=az-S.pz; sp=6.0; busy=true; }
-        else if(!godMode&&(a.fleeT>0||d<(S.crouch?6.0:14))&&!S.climbed){
+        else if(!godMode&&(a.fleeT>0||a.waterFleeT>0||(!S.climbed&&d<(S.crouch?6.0:14)))){
           dx=ax-S.px+Math.sin(elapsed*2.1+a.homeX)*2.4;
           dz=az-S.pz+Math.cos(elapsed*2.1+a.homeZ)*2.4;
-          sp=a.fleeT>0?6.8:5.8; busy=true;
+          sp=a.fleeT>0||a.waterFleeT>0?6.8:5.8; busy=true;
         }
       } else if(a.kind==="rabbit"){
         a.fleeT=Math.max(0,(a.fleeT||0)-dt);
@@ -27284,10 +27294,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(spooked&&a.fleeT<=0&&!S.climbed) a.fleeT=4.6;
         if(nf){ dx=ax-nf.x; dz=az-nf.z; sp=7.4; busy=true; }
         else if(torchOn&&d<11){ dx=ax-S.px; dz=az-S.pz; sp=7.4; busy=true; }
-        else if(!godMode&&(a.fleeT>0||d<(S.crouch?6.5:16))&&!S.climbed){
+        else if(!godMode&&(a.fleeT>0||a.waterFleeT>0||(!S.climbed&&d<(S.crouch?6.5:16)))){
           dx=ax-S.px+Math.sin(elapsed*3.8+a.homeX)*3.2;
           dz=az-S.pz+Math.cos(elapsed*3.8+a.homeZ)*3.2;
-          sp=a.fleeT>0?8.4:7.2; busy=true;
+          sp=a.fleeT>0||a.waterFleeT>0?8.4:7.2; busy=true;
         }
       }
       if(a.chase&&!a.tame&&d<40)markCombat(a);
@@ -27671,7 +27681,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     for(const s of savages){
       let dt=step;
       if(!s.alive){ if(s.burnFlame) s.burnFlame.visible=false; s.burning=false; tickBody(s,dt); continue; }
-      if(!s.search&&!s.recaptureMarch&&!s.huntT&&!s.burning&&!s.aggro&&!s.chase&&!s.climbMode&&!s.provokedT&&!s.investigateT&&!s.bloodRaider&&!nightHunterSet.has(s)&&(s.x-S.px)**2+(s.z-S.pz)**2>140*140){
+      if(!s.search&&!s.recaptureMarch&&!s.huntT&&!s.burning&&!s.aggro&&!s.chase&&!s.climbMode&&!s.provokedT&&!s.investigateT&&!s.waterFleeT&&!s.bloodRaider&&!nightHunterSet.has(s)&&(s.x-S.px)**2+(s.z-S.pz)**2>140*140){
         s.group.visible=false;dt+=s._aiDt||0;if(dt<.12){s._aiDt=dt;continue;}
       }else dt+=s._aiDt||0;
       s._aiDt=0;
@@ -28087,7 +28097,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const route=waypointFor(s,s.x,s.z,tx,tz,.55,dt);
         dx=(route?.x??tx)-s.x;dz=(route?.z??tz)-s.z;sp=5.34;s.chase=true;facePlayer=false;
       }
-      const seeking=!s.relief&&!s.recaptureMarch&&!perched&&!s.onTower&&!s.climbMode&&!playerTower&&!s.burning&&!godMode&&!S.inBunker&&
+      const seeking=!s.relief&&!s.recaptureMarch&&!perched&&!s.onTower&&!s.climbMode&&(!playerTower||d>=36)&&!s.burning&&!godMode&&!S.inBunker&&
         ((!canEngage&&(s.huntT>0||s.provokedT>0&&!hasLOS&&!s.waterFleeT))||leader&&canEngage&&d>3&&!s.slamWindup);
       if(seeking){
         const remember=!s.huntT&&!hasLOS&&s.lastSeenX!=null;
@@ -32860,7 +32870,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 2.8</small>`;
+      <small class="menu-version">Version: Beta 2.9</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
