@@ -159,6 +159,7 @@
     border-radius:12px;border:1px solid rgba(255,255,255,.18);cursor:crosshair;background:#0a0f12;
   }
   .fmap-foot{font-size:11px;color:var(--text-dim);display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+  body:not(.bearing) #heading{display:none}
   #heading{
     position:absolute;top:max(184px,calc(env(safe-area-inset-top) + 174px));
     left:max(14px,env(safe-area-inset-left));width:120px;text-align:center;
@@ -13451,7 +13452,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   BUNKER.crateObj={
     special:"bunker", title:"Military Crate — Bunker", subtitle:"Tactical Gear & Radio Part",
     lidPivot:bunkerCrateLidPivot, open:false, left:1,
-    loot:{ compassItem:1, flashlightItem:1, radio:1, farrow:6, parrow:4, bandage:3, cooked:2 }
+    loot:{ flashlightItem:1, radio:1, farrow:6, parrow:4, bandage:3, cooked:2 }
   };
   BUNKER.exitX=BUNKER.x; BUNKER.exitZ=BUNKER.z+4.05;
   /* Bunker entrance detail: concrete wing walls, steel rain hood, hazard plaque, gooseneck vent pipe */
@@ -13754,14 +13755,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   addBoxCollider(_wreckInfo.x, _wreckInfo.z, _wreckInfo.rot, 2.90, 1.55, 2.10, 0.62, "both", 2.4);
   addBoxCollider(_wreckInfo.x, _wreckInfo.z, _wreckInfo.rot, 0, -2.42, 1.45, 0.42, "both", 1.8);
   mergeStaticGroupByMaterial(planeWreckGroup, new Set([wreckBeaconLed, planeFallbackG]));
-
-  /* Indiciu dinamic din Cabană spre Buncărul Subteran (direcție cardinală exactă + lac reper) */
-  const _bkDirTxt=(()=>{
-    const ang=Math.atan2(BUNKER.x-CABIN.x, -(BUNKER.z-CABIN.z));
-    const dirs=["North","Northeast","East","Southeast","South","Southwest","West","Northwest"];
-    return dirs[((Math.round(ang/(Math.PI/4))%8)+8)%8];
-  })();
-  const _bkDistM=Math.round(Math.hypot(BUNKER.x-CABIN.x, BUNKER.z-CABIN.z));
 
   /* Lanternă Tactică 3D calibrată fizic (decay 0.55, bătaie 135m): puternică la distanță și în buncăr, fără orbire la apropiere */
   const flashSpot=new THREE.SpotLight(0xfff3df, 0, 100, Math.PI/2.25, 0.48, 0.28);
@@ -14569,16 +14562,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   const LORE_DEFS=[
     { id:"note1", title:"1. Emergency Note — Crash Camp",
       pos:()=>({ x:SPAWN.x, z:SPAWN.z-5.2, y:heightAt(SPAWN.x,SPAWN.z-5.2)+.22 }),
-      text:"The recon helicopter lost signal over the valley. The 3 radio components were scattered across the forest and remote corners of the valley. Find the Watchtower to repair the radio — and never stay in the dark without fire." },
+      text:"Find my pistol first. I marked the lake on your map. Dive beneath the orange buoy. We still need three radio parts for the Watchtower." },
     { id:"note2", title:"2. Operator's Log — Radio Tower",
       pos:()=>({ x:TOWER.x+0.7, z:TOWER.z-0.6, y:deckY+.21 }),
       text:"Night 2 brings the Blood Moon. The savages lose all fear and raid camps. Build palisades and defensive spikes around your shelter before sunset!" },
     { id:"note3", title:"3. Hunter’s Note — Tree Lookout",
       pos:()=>{ const p=cabinWorld(.55,-1.75); return { x:p.x, z:p.z, y:cabinY+1.26 }; },
-      text:`My steel axe is locked inside the cabin chest. I hid the tactical flashlight in the underground bunker — look for the concrete cellar hatch to the ${_bkDirTxt} (~${_bkDistM} m from the cabin), a few dozen meters from Lake ${BUNKER.lakeIdx}. Bring a TORCH — it is pitch black down there!` },
+      text:"I left my sniper rifle in the tree lookout. Look for the yellow ladder markings." },
     { id:"note4", title:"4. Bunker Dossier — The Chieftain's Weakness",
       pos:()=>({ x:BUNKER.x+1.55, z:BUNKER.z-3.1, y:bunkerFloorY+0.16 }),
-      text:"The Citadel Chieftain is tough head-on. Below half health he enters a Rage and slams the ground with a shockwave — jump or dodge! Fire and poison arrows shred his resilience." },
+      text:"The Chieftain strikes the ground when wounded. Jump clear of the shockwave." },
     { id:"note5", title:"5. Abandoned Lakeshore Camp",
       pos:()=>({ x:_campNotePos.x, z:_campNotePos.z, y:_campNotePos.y }),
       text:"Wolves can be tamed by feeding them fresh meat when they approach. A trained wolf becomes your best scout — able to sniff out hidden crates and predators through the fog." },
@@ -14590,7 +14583,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       text:`The spring cascade feeding Lake ${WATERFALL.lakeIdx} stays clear all summer, though winter frost slows it to a trickle. Watch the canopy above the groves — startled flocks often warn you before a predator or raid reaches the ridge.` },
     { id:"note8", title:"8. Survey Log — Ancient Relay Ruins",
       pos:()=>({ x:_ruinsNotePos.x, z:_ruinsNotePos.z, y:_ruinsNotePos.y }),
-      text:"Before the Watchtower was built, our first relay mast stood among these stone arches. When the mast snapped, we hauled the spare radio circuits toward the Tower, the Bunker, and the valley trails. At night, keep your flashlight ready — eyes watch from the treeline, though owls and forest creatures scatter as soon as the beam hits them." }
+      text:"The three radio parts went separate ways. One reached the bunker, one the Citadel. The last is in a forest supply crate. Bring all three to the Watchtower." }
   ];
   const lorePickups=[];
   LORE_DEFS.forEach(def=>{
@@ -16837,14 +16830,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       makeSavage(cx,cz,s===1?"brute":"archer",{guardZone:"depot",patrol:{cx,cz,r:.8,dir:s}});
     }
   }
-  // Also update journal entries collected before the caches were added.
   function bearingHint(from,to){
     const dx=to.x-from.x,dz=to.z-from.z;
     return Math.round(Math.hypot(dx,dz))+" m at "+((Math.round(Math.atan2(dx,-dz)*180/Math.PI)+360)%360)+"°";
   }
-  LORE_DEFS.find(n=>n.id==="note1").text+=" The flight officer lost his 9mm case and the bunker key over a lake, "+bearingHint(SPAWN,LAKE)+" from camp. Dive under the orange buoy.";
-  LORE_DEFS.find(n=>n.id==="note3").text+=" I left my sniper rifle in the observation post up in the trees, "+bearingHint(CABIN,treeHouse)+" from here. Look for yellow stripes on a ladder.";
-  LORE_DEFS.find(n=>n.id==="note4").text+=" Shotguns were transferred to Depot 07, "+bearingHint(BUNKER,outpost)+" from the bunker. Follow the northern ridge to the fenced tunnel. Two raiders patrol the inner gate. Try the freight shed to the west or the checkpoint under the radio mast.";
+  // The transfer slip stays with the pistol case and is copied to the journal.
+  const transferSlip="Shotgun sent to Depot 07, "+bearingHint(LAKE,outpost)+" from the buoy.";
   /* ---- Finalize GPU InstancedMesh Pools for ALL repeated world resources ---- */
   function _mergeSimpleCluster(parts){
     const pos=[], norm=[], uv=[];
@@ -20820,6 +20811,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(!S.altarUnlocked) return `Unlock the Chief's Altar Crate for a radio part (${have}/3)`;
       return `Take the radio part from the Chief's Altar Crate (${have}/3)`;
     };
+    if(!lakeCase.opened&&lakeCase.left&&!S.bunkerKeyLooted) return "Find the pistol beneath the orange buoy";
     if(S.inBunker&&bunkerHasRadio) return bunkerStep();
     const canBunker=S.bunkerFound&&bunkerHasRadio;
     const canCitadel=S.citadelFound&&altarHasRadio;
@@ -20830,7 +20822,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(canBunker) return bunkerStep();
     if(canCitadel) return citadelStep();
     if(wildHasRadio&&!bunkerHasRadio&&!altarHasRadio) return `Search forest supply crates for the last radio part (${have}/3)`;
-    if(bunkerHasRadio&&!S.bunkerFound&&S.cabinFound&&!S.cabinLooted) return `Search the Ranger's Cabin for gear & bunker clues (${have}/3 parts)`;
     if(bunkerHasRadio&&!S.bunkerFound&&!wildHasRadio) return `Find the Underground Bunker for a radio part (${have}/3)`;
     if(altarHasRadio&&!S.citadelFound&&!wildHasRadio&&!bunkerHasRadio) return `Explore the outer valley for the last radio part (${have}/3)`;
     return `Find 3 radio parts across the valley (${have}/3)`;
@@ -21275,7 +21266,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   const mapHelp=fullMapModal.querySelector('.fmap-head h3 + div');
   function pinAt(x,z){
-    if(!S.compass){say('Find the compass in the bunker first.');return;}
+    if(!S.compass){say('Find the compass in the pistol case first.');return;}
     waypoint=x==null?null:{x:clamp(x,-RADIUS+2,RADIUS-2),z:clamp(z,-RADIUS+2,RADIUS-2)};
     survey.active=false;drawMap();if(fullMapOpen)drawFullMap();
     say(waypoint?'Waypoint set.':'Waypoint cleared.',1600);
@@ -21314,14 +21305,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const leg=fullMapModal.querySelector('.fmap-foot');
       if(!leg.querySelector('.packKey'))leg.insertAdjacentHTML('beforeend','<span class="packKey" style="color:#d2a1ff">◆ Backpack</span>');
       leg.querySelector('.packKey').hidden=!bag;
-      mapHelp.textContent=S.compass?"Click to pin · Stick / arrows to aim · A / Enter to set · X / Delete to clear":"Find the compass in the bunker to set waypoints.";
+      mapHelp.textContent=S.compass?"Click to pin · Stick / arrows to aim · A / Enter to set · X / Delete to clear":"Find the compass in the pistol case to set waypoints.";
       drawFullMap();
     }
     if(!fullMapOpen){drawMap();lockPointer();}
   }
-  const weaponSites=[[lakeCase,"note1","Pistol · Key"],[highCase,"note3","Tree lookout · Sniper"],[depotCase,"note4","Depot · Shotgun"]];
+  const weaponSites=[[lakeCase,"note1","Pistol"],[highCase,"note3","Tree lookout · Sniper"],[depotCase,null,"Depot · Shotgun"]];
   function siteKnown(r,note){
-    return r.opened||!r.left||S.notesFound?.includes(note)||knownPoint(r);
+    return r.opened||!r.left||(r===depotCase?lakeCase.opened:S.notesFound?.includes(note))||knownPoint(r);
   }
   function drawMapObjects(ctx,sc,rev,scale=1,full=false){
     ctx.save();
@@ -21544,7 +21535,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     mctx.restore();
     const deg=((-S.yaw*180/Math.PI)%360+360)%360;
     const dirTxt=`${DIRS[Math.round(deg/45)%8]} ${String(Math.round(deg)).padStart(3,"0")}°`;
-    headingEl.textContent=dirTxt;
+    headingEl.textContent=S.compass?dirTxt:"";
     if(compDirEl) compDirEl.textContent=dirTxt;
     if(compEqEl) compEqEl.textContent=buildMode==="dismantle"?"Demolition Tool":buildMode==="repair"?"Repair Tool":wLabel(S.equip);
   }
@@ -23030,7 +23021,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }).join("");
       panel.innerHTML=`
         <div class="ph"><h2>Journal (${found.length}/${LORE_DEFS.length})</h2><button type="button" id="backSessionBtn">← Session</button></div>
-        <div class="field-notes">${rows}</div>`;
+        <div class="field-notes">${lakeCase.opened?`<div class="ok"><b>Pistol case · Transfer slip</b><br>${transferSlip}</div>`:""}${rows}</div>`;
       $("backSessionBtn").onclick=returnToSession;
       gpRestoreFocus(panel,_gpSnap);
       return;
@@ -23541,6 +23532,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             <div><div class="label">${cSub}</div><h2>${cTitle}</h2></div>
             <button type="button" id="closePanel" class="p-close" aria-label="Close">×</button>
           </div>
+          ${activeCrate===lakeCase?`<p class="label">${transferSlip}</p>`:""}
           <div class="crate-grid">${crateHtml}</div>
           ${crateKeys.length?`<div class="inv-inspect" id="invInspect" aria-live="polite"></div>
           <button type="button" id="takeAllCrate" class="primary"><kbd>X</kbd> Take all</button>`:""}`;
@@ -24219,6 +24211,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     r.lid.rotation.x=open?-1.85:0;
     r.lid.position.set(0,open?.68:.61,open?-.34:-.35);
   }
+  function addCaseGear(loot){
+    if(!S.bunkerKeyLooted&&!S.bunkerUnlocked)loot.bunkerKey=1;
+    if(!S.compass&&!bag?.gear.some(g=>g.compass))loot.compassItem=1;
+    else delete loot.compassItem;
+  }
   function openCrate(r){
     if(r.isCitadelAltar&&!S.altarUnlocked){
       if(!canUnlockAltar()){
@@ -24232,7 +24229,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       setCrateLid(r,true);
       if(r.lootGroup) r.lootGroup.visible=true;
       const loot=r.gun?{[r.gun]:1,[guns[r.gun].ammo]:guns[r.gun].batch}:supplies();
-      if(r===lakeCase&&!S.bunkerKeyLooted&&!S.bunkerUnlocked)loot.bunkerKey=1;
+      if(r===lakeCase)addCaseGear(loot);
       if(r.part){ loot.radio=1; r.part=false; Aud.radio(); }
       r.loot=loot;
       const cy=r.group?r.group.position.y+.65:heightAt(r.x,r.z)+.65;
@@ -32301,7 +32298,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(BUNKER.crateObj){
       setChestOpen(BUNKER.crateObj,false);
       BUNKER.crateObj.left=1;
-      BUNKER.crateObj.loot=supplies({compassItem:1,flashlightItem:1,radio:1});
+      BUNKER.crateObj.loot=supplies({flashlightItem:1,radio:1});
     }
     const wildCrates=[];
     for(const r of resources){
@@ -32355,7 +32352,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(CABIN.doorCol) CABIN.doorCol.mode="both";
     if(BUNKER.doorCol) BUNKER.doorCol.mode="both";
     setChestOpen(CABIN.crateObj,false); CABIN.crateObj.left=1; CABIN.crateObj.loot=supplies({steelAxeItem:1});
-    setChestOpen(BUNKER.crateObj,false); BUNKER.crateObj.left=1; BUNKER.crateObj.loot=supplies({compassItem:1,flashlightItem:1,radio:1});
+    setChestOpen(BUNKER.crateObj,false); BUNKER.crateObj.left=1; BUNKER.crateObj.loot=supplies({flashlightItem:1,radio:1});
     window._bunkerTransBusy=false; if($("bunkerFade")) $("bunkerFade").style.opacity="0";
     if(window._PLANE_WRECK){ S.yaw=Math.atan2(-(window._PLANE_WRECK.x-S.px), -(window._PLANE_WRECK.z-S.pz)); S.pitch=-0.06; }
     lorePickups.forEach(ln=>{ ln.g.visible=true; }); camH=1.7; bossRef=null; lastWinter=null; winterMix=0; TU.uWinter.value=0; $("touchCrouch")?.classList.remove("on");
@@ -32553,13 +32550,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(S.equip==="flashlight") S.equip="fist";
       if(!S.cabinKeyLooted){ S.inv.cabinKey=0; S.cabinUnlocked=false; S.cabinDoorOpen=false; if(cabinBearRef&&cabinBearRef.alive){ const cbw=guardCircuit[0]; cabinBearRef.homeX=cbw.x; cabinBearRef.homeZ=cbw.z; if(dist(cabinBearRef.group.position.x,cabinBearRef.group.position.z,cbw.x,cbw.z)>20){ cabinBearRef.group.position.set(cbw.x,heightAt(cbw.x,cbw.z),cbw.z); } } }
       if(!S.bunkerKeyLooted){ S.inv.bunkerKey=0; S.bunkerUnlocked=false; S.bunkerDoorOpen=false; }
-      // Previously looted pistol cases get just the missing key, never another gun.
-      if(!S.bunkerKeyLooted&&(lakeCase.opened||!lakeCase.left)){
-        lakeCase.loot={...lakeCase.loot,bunkerKey:1};
-        lakeCase.opened=true;lakeCase.left=1;lakeCase.group.visible=true;
-        setCrateLid(lakeCase,true);
-        if(lakeCase.lootGroup)lakeCase.lootGroup.visible=true;
-      }
       if(CABIN.doorCol) CABIN.doorCol.mode=S.cabinDoorOpen?"disabled":"both";
       if(CABIN.doorPivot) CABIN.doorPivot.rotation.y=S.cabinDoorOpen?-1.65:0;
       if(BUNKER.doorCol) BUNKER.doorCol.mode=S.bunkerDoorOpen?"disabled":"both";
@@ -32627,13 +32617,19 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       if(cabinBearRef.keyPendant)cabinBearRef.keyPendant.visible=!S.cabinKeyLooted;
       loadTower(d.platform);
-      if(!Object.hasOwn(saved,"compass")){
-        if(S.bunkerLooted||S.flashlight||d.wp)S.compass=true;
-        BUNKER.crateObj.loot.compassItem=S.compass?0:1;
-        if(S.bunkerCrateLoot)S.bunkerCrateLoot.compassItem=BUNKER.crateObj.loot.compassItem;
+      // Migrate only after restoring both the bunker loot and the lost backpack.
+      delete BUNKER.crateObj.loot.compassItem;
+      if(S.bunkerCrateLoot)delete S.bunkerCrateLoot.compassItem;
+      if(!Object.hasOwn(saved,"compass")&&d.wp)S.compass=true;
+      if(lakeCase.opened||!lakeCase.left){
+        lakeCase.loot??={};
+        addCaseGear(lakeCase.loot);
+        lakeCase.opened=true;
+        lakeCase.left=crateHasLoot(lakeCase)?1:0;
+        setCrateLid(lakeCase,true);
+        if(lakeCase.lootGroup)lakeCase.lootGroup.visible=!!lakeCase.left;
       }
       waypoint=d.wp&&Number.isFinite(d.wp.x)&&Number.isFinite(d.wp.z)?{x:clamp(d.wp.x,-RADIUS+1,RADIUS-1),z:clamp(d.wp.z,-RADIUS+1,RADIUS-1)}:null;
-      if(S.compass||bag?.gear.some(g=>g.compass))BUNKER.crateObj.loot.compassItem=0;
       if(Array.isArray(d.wt)){ rainTarget=Number.isFinite(d.wt[0])?clamp(d.wt[0],0,1):0; fogTarget=Number.isFinite(d.wt[1])?clamp(d.wt[1],0,1):0; }
       drawBearing();if(!has(S.equip)&&!(S.equip==="item"&&S.inv[S.heldItem]>0)) S.equip="fist";
       sessionSlot=settings.slot;
@@ -32864,7 +32860,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 2.7</small>`;
+      <small class="menu-version">Version: Beta 2.8</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
