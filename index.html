@@ -9023,6 +9023,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   let ANISO=Math.min(isSoftwareGL?2:16,GFX_PRESETS[settings.gfx].aniso, renderer.capabilities.getMaxAnisotropy());
   const NB = window.__NANOBANANA_TEXTURES || {};
   const ICONS = window.__NANOBANANA_ICONS || {};
+  ICONS.depotKey="data:image/svg+xml,"+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80"><g transform="rotate(38 40 40)" stroke="#38240d" stroke-width="2"><path fill="#e7bd68" d="M34 24h12v32h9v7h-9v4h7v7H34Z"/><rect x="21" y="3" width="38" height="29" rx="7" fill="#f4a343"/></g><text x="51" y="29" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="18">07</text></svg>`);
   if(NB.menu_bg) overlay.style.backgroundImage=`url("${NB.menu_bg}")`;
   const PBR_CACHE = {};
 
@@ -12062,7 +12063,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       mesh(new THREE.TorusGeometry(.015,.004,6,14),M.agedBrass,g).position.y=.18;
       mergeStaticGroupByMaterial(g);return g;
     }
-    if(kind==="cabinKey"||kind==="bunkerKey"||kind==="citadelKey"){
+    if(kind==="cabinKey"||kind==="bunkerKey"||kind==="depotKey"||kind==="citadelKey"){
       const mat=kind==="bunkerKey"?M.iron:M.agedBrass;
       mesh(new THREE.TorusGeometry(.036,.009,8,20),mat,g).position.y=.169;
       mesh(makeLathe([[0,-.01],[.012,-.01],[.012,.101],[.018,.104],[.018,.115],[.013,.116],[.013,.145],[0,.145]],12),mat,g);
@@ -12279,7 +12280,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     return g;
   }
   const dropLimit=90;
-  const questDrop=kind=>kind==="radio"||kind==="cabinKey"||kind==="bunkerKey"||kind==="citadelKey";
+  const questDrop=kind=>kind==="radio"||kind==="cabinKey"||kind==="bunkerKey"||kind==="depotKey"||kind==="citadelKey";
   function spawnDrop(kind,x,z,count=1,meta=null,saved=null){
     const inBk=saved?!!saved.inBunker:!!S.inBunker;
     for(let i=0;i<count;i++){
@@ -20998,13 +20999,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Stare ---- */
   function newState(){
-    return {inv:{pistol:0,rifle:0,shotgun:0,round9:0,rifleAmmo:0,shell:0,doubleAxe:0,metalSword:0,wood:0,stone:0,berry:0,raw:0,cooked:0,dried:0,fish:0,cookedFish:0,driedFish:0,arrow:0,parrow:0,farrow:0,torch:0,bone:0,hide:0,fur:0,herb:0,bandage:0,mush:0,toxic:0,radio:0,waterskin:0,cabinKey:0,bunkerKey:0,citadelKey:0},bottleWater:0,bottleFill:0,rawWaterDrinks:0,rawWaterT:0,tipsShown:{},
+    return {inv:{pistol:0,rifle:0,shotgun:0,round9:0,rifleAmmo:0,shell:0,doubleAxe:0,metalSword:0,wood:0,stone:0,berry:0,raw:0,cooked:0,dried:0,fish:0,cookedFish:0,driedFish:0,arrow:0,parrow:0,farrow:0,torch:0,bone:0,hide:0,fur:0,herb:0,bandage:0,mush:0,toxic:0,radio:0,waterskin:0,cabinKey:0,bunkerKey:0,depotKey:0,citadelKey:0},bottleWater:0,bottleFill:0,rawWaterDrinks:0,rawWaterT:0,tipsShown:{},
       axe:false,pick:false,knife:false,spear:false,bow:false,rod:false,dismantleTool:false,repairTool:false,
       wTier:{axe:0,pick:0,knife:0,spear:0,bow:0,rod:0},
       dur:{axe:0,pick:0,knife:0,spear:0,bow:0,rod:0},
       durMax:{axe:85,pick:85,knife:70,spear:75,bow:85,rod:60},
       equip:"fist",heldItem:null,hotbarOrder:["fist"],dpad:{up:"",right:"",down:"",left:""},torchT:0,
-      compass:false,lives:3,deathPending:false,spares:[],hp:100,hunger:100,thirst:100,warm:100,stam:150,mind:100,armor:0,bleed:0,oxygen:100,underwater:false,spoil:300,time:DAY*0.02,towerFound:false,citadelFound:false,cabinFound:false,cabinLooted:false,cabinUnlocked:false,cabinDoorOpen:false,cabinKeyLooted:false,cabinChestLoot:null,bunkerFound:false,bunkerLooted:false,bunkerUnlocked:false,bunkerDoorOpen:false,bunkerKeyLooted:false,citadelKeyLooted:false,altarUnlocked:false,bunkerCrateLoot:null,inBunker:false,waterfallFound:false,ruinsFound:false,campFound:false,steelAxe:false,flashlight:false,flashOn:false,arrowType:"normal",notesFound:[],coltXP:0,coltLv:1,upg:{quiver:false,armor:false},challenges:[],fogGrid:null,
+      compass:false,lives:3,deathPending:false,spares:[],hp:100,hunger:100,thirst:100,warm:100,stam:150,mind:100,armor:0,bleed:0,oxygen:100,underwater:false,spoil:300,time:DAY*0.02,towerFound:false,citadelFound:false,cabinFound:false,cabinLooted:false,cabinUnlocked:false,cabinDoorOpen:false,cabinKeyLooted:false,cabinChestLoot:null,bunkerFound:false,bunkerLooted:false,bunkerUnlocked:false,bunkerDoorOpen:false,bunkerKeyLooted:false,depotKeyLooted:false,citadelKeyLooted:false,altarUnlocked:false,bunkerCrateLoot:null,inBunker:false,waterfallFound:false,ruinsFound:false,campFound:false,steelAxe:false,flashlight:false,flashOn:false,arrowType:"normal",notesFound:[],coltXP:0,coltLv:1,upg:{quiver:false,armor:false},challenges:[],fogGrid:null,
       px:SPAWN.x,py:heightAt(SPAWN.x,SPAWN.z),pz:SPAWN.z,yaw:0,pitch:0,vy:0,climbed:false,crouch:false,
       got:{wood:0,stone:0,hunt:false,cook:false,tower:false,fire:false,shelter:false},
       rain:0,fog:0,winter:false,reveal:0,respawns:0,cause:"",diff:settings.diff,mode:settings.mode,ach:[],armorMade:false,coat:false,
@@ -21331,7 +21332,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(boxes.some(b=>b.inv?.radio>0))return `Retrieve stored radio parts from your camp (${have}/3)`;
     const wildHasRadio=pointCrates.some(r=>r!==CITADEL.altarCrate&&!r.isCitadelAltar&&(r.part||(r.loot?.radio||0)>0));
     const bunkerStep=()=>{
-      if(!S.bunkerUnlocked&&!S.bunkerKeyLooted) return `Dive under the orange buoy for the pistol case and bunker key (${have}/3 parts)`;
+      if(!S.bunkerUnlocked&&!S.bunkerKeyLooted) return `Defeat and loot the Bunker Guardian for the Bunker Key (${have}/3 parts)`;
       if(!S.bunkerUnlocked) return `Unlock the Underground Bunker hatch (${have}/3 parts)`;
       if(!S.flashlight&&!(S.inv.torch>0)&&S.torchT<=0) return `Craft a Torch and search the Bunker crate (${have}/3 parts)`;
       return `Loot the Underground Bunker crate for a radio part (${have}/3)`;
@@ -21341,7 +21342,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(!S.altarUnlocked) return `Unlock the Chief's Altar Crate for a radio part (${have}/3)`;
       return `Take the radio part from the Chief's Altar Crate (${have}/3)`;
     };
-    if(!lakeCase.opened&&lakeCase.left&&!S.bunkerKeyLooted) return "Find the pistol beneath the orange buoy";
+    if(!lakeCase.opened&&lakeCase.left) return "Find the pistol beneath the orange buoy";
     if(S.inBunker&&bunkerHasRadio) return bunkerStep();
     const canBunker=S.bunkerFound&&bunkerHasRadio;
     const canCitadel=S.citadelFound&&altarHasRadio;
@@ -22351,7 +22352,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Meșteșugit ---- */
   const NAMES={...ammoNames,...Object.fromEntries(gunKeys.map(k=>[k,guns[k].name])),metalSword:"Guardian’s Metal Sword",doubleAxe:"Chieftain’s Double Axe",wood:"Wood",stone:"Stone",berry:"Berries",mush:"Mushrooms",raw:"Raw Meat",cooked:"Cooked Meat",dried:"Dried Meat",fish:"Raw Fish",cookedFish:"Roasted Fish",driedFish:"Dried Fish",rod:"Fishing Rod",
-    arrow:"Arrows",parrow:"Poison Arrows",farrow:"Fire Arrows",torch:"Torches",bone:"Bones",hide:"Hide",fur:"Fur",herb:"Herbs",toxic:"Red Mushrooms",bandage:"Bandages",radio:"Radio Parts",waterskin:"Leather Waterskin",cabinKey:"Cabin Key",bunkerKey:"Bunker Key",citadelKey:"Citadel Key",steelAxeItem:"Steel Axe",compassItem:"Field compass",flashlightItem:"Tactical Flashlight"};
+    arrow:"Arrows",parrow:"Poison Arrows",farrow:"Fire Arrows",torch:"Torches",bone:"Bones",hide:"Hide",fur:"Fur",herb:"Herbs",toxic:"Red Mushrooms",bandage:"Bandages",radio:"Radio Parts",waterskin:"Leather Waterskin",cabinKey:"Cabin Key",bunkerKey:"Bunker Key",depotKey:"Depot 07 Key",citadelKey:"Citadel Key",steelAxeItem:"Steel Axe",compassItem:"Field compass",flashlightItem:"Tactical Flashlight"};
   const ITEM_DESC={
     metalSword:"The Guardian’s metal sword. Deals 10% more damage than the Steel Axe. Equip to slash or block.",
     pistol:"The flight officer’s sidearm. A shot hits as hard as a steel axe. Uses 9mm rounds.",
@@ -22373,7 +22374,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     parrow:"Venom-tipped arrows: 2% max HP/sec for 5s. No stacking or refresh.",
     citadelKey:"The Chieftain’s crowned key. Unlocks the chest on the Citadel altar.",
     cabinKey:"Old iron key looted from the Cabin Bear. Unlocks the Ranger's Cabin door.",
-    bunkerKey:"Heavy military key from the submerged pistol case. Unlocks the armored bunker hatch.",
+    bunkerKey:"Heavy military key from the Bunker Guardian. Unlocks the armored bunker hatch.",
+    depotKey:"Found in the submerged pistol case. Unlocks the shotgun locker at Depot 07.",
     steelAxeItem:"Steel Axe (+45% damage and fast chopping, durability 260).",
     compassItem:"Shows your bearing and allows you to mark a waypoint on the map.",
     flashlightItem:"High-powered tactical flashlight with a long beam. Turns on automatically (toggle with L / Backpack).",
@@ -23468,7 +23470,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     [gunKeys.map(k=>guns[k].ammo),[34,50,66],89,11],
     [["metalSword","doubleAxe"],[10,90],34.5,12.5],
     // Top zip, inner sleeves, and the two halves of the front organizer.
-    [["cabinKey","bunkerKey","citadelKey"],[39,50,61],17.5,9.5],
+    [["cabinKey","bunkerKey","citadelKey","depotKey"],[33.5,44.5,55.5,66.5],17.5,9.5],
     [["arrow","parrow","farrow","torch"],[32,43,57,68],28.2,10.5],
     [["berry","mush","herb","toxic"],[34,44,56,66],36.7,9.6],
     [["raw","fish","cooked","cookedFish"],[34.5,44.5,55.5,65.5],50.7,9.7],
@@ -23898,7 +23900,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(panelTab==="box"&&activeBox){
         const isDev=!!activeBox.isDev,isShelf=activeBox.id==="shelf";
         const bi=activeBox.inv||{};
-        const allDevKeys=Object.keys(NAMES).filter(k=>!["cabinKey","bunkerKey","citadelKey","steelAxeItem","compassItem","flashlightItem"].includes(k));
+        const allDevKeys=Object.keys(NAMES).filter(k=>!["cabinKey","bunkerKey","citadelKey","depotKey","steelAxeItem","compassItem","flashlightItem"].includes(k));
         const devToolsList=[
           ...WEAPON_RECIPES.map(w=>({id:w.id, ico:w.ico, name:w.name, badge:"T"+w.tier})),
           {id:"armor", ico:"armor", name:"Bone Armor", badge:"100%"},
@@ -24036,7 +24038,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           } else {
             S.inv[k]=(S.inv[k]||0)+qty;
             if(k==="radio") say("📻 You found a Radio Part! ("+S.inv.radio+"/3)",3800);
-            if(k==="bunkerKey"){S.bunkerKeyLooted=true;say("Bunker key acquired. The armored hatch can now be unlocked.");}
+            if(k==="depotKey"){S.depotKeyLooted=true;say("Depot 07 Key acquired. You can now unlock the shotgun locker.");}
           }
           cl[k]=0;
           if(activeCrate.special==="cabin") S.cabinChestLoot=Object.assign({},cl);
@@ -24367,7 +24369,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         return {type:"crate",ref:lakeCase,label:"E — Open pistol case"};
       if(depotCase.left&&S.px>outpost.x+.66&&S.px<outpost.x+5.5&&
          S.pz>outpost.z-7.15&&S.pz<outpost.z-3.36&&dist(S.px,S.pz,depotCase.x,depotCase.z)<2.35)
-        return {type:"crate",ref:depotCase,label:"E — Open weapons locker"};
+        return {type:"crate",ref:depotCase,label:depotCase.opened?"E — Open weapons locker":S.inv.depotKey>0?"E — Unlock weapons locker (Depot 07 Key)":"🔒 Depot 07 Key required — check the pistol case under the orange buoy"};
     }
     if(S.climbed){
       if(activeTower){
@@ -24479,7 +24481,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         else if(S.equip==="knife") lbl=nP>0?`E — Harvest savage (Knife) & ammo (${nP})`:"E — Harvest savage (Knife)";
         else if(nP>0) lbl=`E — Recover ammo (${nP}) · Knife to harvest`;
         else lbl=S.knife?"Equip your knife to harvest resources":"You need a Knife to harvest resources";
-        const sLbl=s===citadelBossRef&&chiefHasKey()?"E — Take Citadel Key from Chieftain":lbl;
+        const key=bossKey(s);
+        const sLbl=key==="bunkerKey"?"E — Take Bunker Key from Guardian":key?"E — Take Citadel Key from Chieftain":lbl;
         const prize=bossPrize(s);
         tryPick("savageCarcass",s,prize?(sLbl===lbl?"E — Take "+NAMES[prize]:sLbl+" + "+NAMES[prize]):sLbl,s.x,savageBaseY(s)+.32,s.z,3.4,1.05);
       }
@@ -24503,7 +24506,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(!S.bunkerDoorOpen){
         const _hasBkKey=S.inv.bunkerKey>0;
         const bkDoorLbl=!S.bunkerUnlocked
-          ? (_hasBkKey ? "E — Unlock & open bunker hatch (Bunker Key)" : "🔒 Bunker hatch is locked — key in the pistol case under the orange buoy")
+          ? (_hasBkKey ? "E — Unlock & open bunker hatch (Bunker Key)" : "🔒 Bunker hatch is locked — defeat and loot the Bunker Guardian")
           : "E — Open bunker hatch";
         tryPick("bunkerDoor",null,bkDoorLbl,BUNKER.entX,bunkerY+1.2,BUNKER.entZ,4.0,1.35,2.8);
       } else {
@@ -24720,6 +24723,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(e.weaponTaken)return null;
     return e.role==="boss"?"doubleAxe":e.role==="bunkerBoss"?"metalSword":null;
   }
+  function guardianHasKey(){
+    return !S.bunkerUnlocked&&!S.bunkerKeyLooted&&!remains.some(b=>b.items.bunkerKey);
+  }
+  function bossKey(e){
+    if(e===bunkerBossRef&&guardianHasKey())return "bunkerKey";
+    if(e===citadelBossRef&&chiefHasKey())return "citadelKey";
+    return null;
+  }
   function chiefHasKey(){
     return !S.altarUnlocked&&!S.citadelKeyLooted&&!remains.some(b=>b.items.citadelKey);
   }
@@ -24736,11 +24747,20 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     r.lid.position.set(0,open?.68:.61,open?-.34:-.35);
   }
   function addCaseGear(loot){
-    if(!S.bunkerKeyLooted&&!S.bunkerUnlocked)loot.bunkerKey=1;
+    delete loot.bunkerKey;
+    if(!S.depotKeyLooted&&!depotCase.opened&&depotCase.left)loot.depotKey=1;
+    else delete loot.depotKey;
     if(!S.compass&&!bag?.gear.some(g=>g.compass))loot.compassItem=1;
     else delete loot.compassItem;
   }
   function openCrate(r){
+    if(r===depotCase&&!r.opened){
+      if(!S.inv.depotKey){
+        say("🔒 Find the Depot 07 Key in the pistol case beneath the orange buoy.",3600);
+        return;
+      }
+      useKey("depotKey");
+    }
     if(r.isCitadelAltar&&!S.altarUnlocked){
       if(!canUnlockAltar()){
         say("🔒 The altar chest needs the Citadel Key. Defeat the Chieftain and loot his body.",3400);
@@ -25003,7 +25023,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const prize=bossPrize(e);
     if(prize)items[prize]=1;
 
-    if(e===citadelBossRef&&chiefHasKey())items.citadelKey=1;
+    const key=bossKey(e);
+    if(key)items[key]=1;
     return items;
   }
   function expireBody(e){
@@ -25674,7 +25695,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           Aud.build();
           say("🗝️ Unlocked the armored bunker hatch! Interact again to climb down the ladder.",4800);
         } else {
-          say("🔒 Bunker hatch is locked! Dive under the orange buoy for the key in the pistol case.",4600);
+          say("🔒 Bunker hatch is locked! Defeat and loot the Bunker Guardian for the key.",4600);
         }
         return;
       }
@@ -25835,17 +25856,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(!fresh) return;
       const s=t.ref, nP=(s.embeddedProj&&s.embeddedProj.length)||0;
       if(s.alive||!s.carcass)return;
-      const prize=bossPrize(s);
+      const prize=bossPrize(s),key=bossKey(s);
       if(prize){
         S.inv[prize]++;setWeaponTaken(s,true);
-        const key=s===citadelBossRef&&chiefHasKey()?"citadelKey":null;
         if(key){S[key+"Looted"]=true;S.inv[key]=1;}
         Aud.craft();say("Taken: "+NAMES[prize]+(key?" + "+NAMES[key]:"")+". Equip from backpack.",3800);
         return;
       }
-      if(s===citadelBossRef&&chiefHasKey()){
-        S.citadelKeyLooted=true; S.inv.citadelKey=1; Aud.craft();
-        say("Citadel Key acquired. You can now open the altar chest.",3600);
+      if(key){
+        S[key+"Looted"]=true; S.inv[key]=1; Aud.craft();
+        say(key==="bunkerKey"?"Bunker Key acquired. You can now unlock the hatch.":"Citadel Key acquired. You can now open the altar chest.",3600);
         return;
       }
 
@@ -33120,10 +33140,29 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     ascent=null;fallPeakY=S.py;resetConsole();
     wash.apron.visible=heli.visible=false; insEl.style.opacity=0;
   }
+  // Before Beta 3.5 the lake key opened the bunker. Keep unused keys where players left them.
+  function migrateLakeKey(d){
+    const saved=d.S;
+    if(Object.hasOwn(saved,"depotKeyLooted")||saved.bunkerUnlocked||!saved.bunkerKeyLooted)return;
+    saved.bunkerKeyLooted=false;
+    const convert=inv=>{
+      if(inv?.bunkerKey){inv.depotKey=1;delete inv.bunkerKey;saved.depotKeyLooted=true;}
+    };
+    convert(saved.inv);
+    if(saved.heldItem==="bunkerKey")saved.heldItem="depotKey";
+    convert(d.bag?.[2]);
+    for(const box of d.bx||[])convert(box[3]);
+    for(const furniture of d.furnishings||[]){
+      convert(furniture[4]);
+      for(const slot of furniture[7]||[])if(slot?.key==="bunkerKey"){slot.key="depotKey";saved.depotKeyLooted=true;}
+    }
+    for(const drop of d.extra?.drops||[])if(drop.kind==="bunkerKey"){drop.kind="depotKey";saved.depotKeyLooted=true;}
+  }
   function loadGame(){
     try{
       const d=slotData(settings.slot); if(!d||!d.S||typeof d.S!=="object"||Array.isArray(d.S)) return false;
       resetWorld();
+      migrateLakeKey(d);
       const base=newState(), saved=d.S;
       S=Object.assign(base,saved);
       const defaults=newState();
@@ -33334,6 +33373,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       // Preserve already opened chests and recover keys from pre-key saves.
       const altarChest=CITADEL.altarCrate;
       if(altarChest.opened||altarChest.left===0)S.altarUnlocked=true;
+      const guardian=bunkerBossRef;
+      if(guardian&&!guardian.alive&&(!guardian.carcass||guardian.looted)&&guardianHasKey()){
+        bundle(guardian.x,guardian.z,surfaceY(guardian.x,guardian.z),{bunkerKey:1});
+      }
       const chief=citadelBossRef;
       if(chief&&!chief.alive&&!chief.carcass&&chiefHasKey()){
         bundle(chief.x,chief.z,surfaceY(chief.x,chief.z),{citadelKey:1});
@@ -33588,7 +33631,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 3.4</small>`;
+      <small class="menu-version">Version: Beta 3.5</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
