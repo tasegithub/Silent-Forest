@@ -7490,7 +7490,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     let dyn,env,fx,ui,music,filter,reverb,delaySend,stepsN=0,room='',activeVoices=0;
     let wantMenuMusic=false, _panModel='HRTF', _lastHoverT=0, _lastSliderT=0, _footSide=1;
     let _stormAz=0.9, _forestAnchor={x:0,z:0,init:false}, _duskAnchor={x:0,z:0,init:false}, canopyT=4.5;
-    const recent={},aim=new THREE.Vector3(),up=new THREE.Vector3(),rightVec=new THREE.Vector3(),sndRand=seededRandom(391);
+    const recent={},aim=new THREE.Vector3(),up=new THREE.Vector3(),lastAim=new THREE.Vector3(),lastUp=new THREE.Vector3(),sndRand=seededRandom(391);
     const trackedVoices=new Set();
     const bus=(dest,v)=>{const g=ctx.createGain();g.gain.value=v;g.connect(dest);return g};
     function wire(){
@@ -7670,10 +7670,13 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       const earY=Number.isFinite(camera.position.y)?camera.position.y:(S.py+1.52);
       const earZ=Number.isFinite(camera.position.z)?camera.position.z:S.pz;
       place(ear,earX,earY,earZ);
-      if(ear.forwardX){
-        ear.forwardX.value=aim.x; ear.forwardY.value=aim.y; ear.forwardZ.value=aim.z;
-        ear.upX.value=up.x; ear.upY.value=up.y; ear.upZ.value=up.z;
-      }else ear.setOrientation(aim.x,aim.y,aim.z,up.x,up.y,up.z);
+      if(!aim.equals(lastAim)||!up.equals(lastUp)){
+        lastAim.copy(aim); lastUp.copy(up);
+        if(ear.forwardX){
+          ear.forwardX.value=aim.x; ear.forwardY.value=aim.y; ear.forwardZ.value=aim.z;
+          ear.upX.value=up.x; ear.upY.value=up.y; ear.upZ.value=up.z;
+        }else ear.setOrientation(aim.x,aim.y,aim.z,up.x,up.y,up.z);
+      }
       // Real-time 3D tracking for moving entities (animals, enemies, flocks, etc.)
       for(const tv of trackedVoices){
         const tp=position(tv.ref);
@@ -7766,6 +7769,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         L.menuTheme={s,g:music,_v:0};
       }
       const target=(wantMenuMusic && !settings.muted && !document.hidden) ? 0.36 : 0;
+      if(L.menuTheme._v===target)return;
+      L.menuTheme._v=target;
       music.gain.setTargetAtTime(target, ctx.currentTime, target>0?0.75:0.45);
     }
     function startLoop(key, buf){
@@ -7783,11 +7788,12 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       if(key==="dawn"||key==="dusk"){
         const eq=ctx.createBiquadFilter();eq.type="highshelf";eq.frequency.value=4500;eq.gain.value=-4.5;s.connect(eq);eq.connect(g);
       }else s.connect(g);
-      g.connect(pan);
-      pan.connect(['water','wind','rain','dawn','dusk','shower'].includes(key)?env:fx);
+      const output=['water','wind','rain','dawn','dusk','shower'].includes(key)?env:fx;
+      // Keep the silent source running in phase, without pulling an idle HRTF node.
+      g.connect(output);
       const off=buf.duration>.5?.08+Math.random()*(buf.duration-.3):0;
       s.start(0,off);
-      L[key]={s,g,pan,_v:0};
+      L[key]={s,g,pan,output,parked:true,_v:0};
     }
     function decodeAll(){
       if(!ctx||decoded) return;
@@ -7803,6 +7809,153 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         }catch(e){console.warn(k,e)}
       }
     }
+    // The longer effects take tens of milliseconds to synthesize on first use.
+    // Share the same generators between a short-lived worker and the immediate
+    // fallback for early playback or browsers that block blob workers.
+    function effectSamples(key,sr){
+      switch(key){
+        case "siegeHorn":{
+          const rate=sr,data=new Float32Array(Math.ceil(rate*3.2));
+          let phase=0,air=0;
+          for(let i=0;i<data.length;i++){
+            const t=i/rate,wind=Math.max(0,Math.min(t*9,1,(2.65-t)*1.55));
+            air=.91*air+.09*(Math.random()*2-1);
+            phase+=2*Math.PI*(90+19*(1-Math.exp(-5*t))+1.4*Math.sin(25*t)+air*4-14*Math.max(0,t-1.97))/rate;
+            const brass=Math.tanh(1.65*Math.sin(phase)+.55*Math.sin(2*phase+.21)+.33*Math.sin(3*phase)+.14*Math.sin(5*phase));
+            data[i]=wind*(.57*brass+.09*Math.sin(4*phase+.12)+air*.15)+.21*(data[i-Math.floor(.24*rate)]||0)+.105*(data[i-Math.floor(.41*rate)]||0);
+          }
+          return data;
+        }
+        case "waterfall":{
+          const len=sr*4,d=new Float32Array(len);
+          let b0=0,b1=0,b2=0,sp=0;
+          for(let i=0;i<len;i++){
+            const t=i/sr, w=Math.random()*2-1;
+            b0=.994*b0+w*.055; b1=.962*b1+w*.115; b2=.80*b2+w*.24;
+            sp=.55*sp+w*.45;
+            const surge=.86+.11*Math.sin(t*2*Math.PI*.5)+.06*Math.sin(t*2*Math.PI*1.25+.7);
+            const drop=(Math.sin(t*2*Math.PI*7.5+Math.sin(t*13))>.82)?sp*.16:0;
+            d[i]=Math.max(-1,Math.min(1,((b0+b1+b2)*.42+drop)*surge));
+          }
+          const xf=Math.floor(sr*.12);
+          for(let i=0;i<xf;i++){ const k=i/xf; d[i]=d[i]*k+d[len-xf+i]*(1-k); }
+          return d;
+        }
+        case "ruinsWind":{
+          const len=sr*4,d=new Float32Array(len);
+          let n=0;
+          for(let i=0;i<len;i++){
+            const t=i/sr; n=.94*n+.06*(Math.random()*2-1);
+            const gust=.65+.35*Math.sin(t*2*Math.PI*.25)+.18*Math.sin(t*2*Math.PI*.75+1.2);
+            d[i]=Math.max(-1,Math.min(1,n*2.6*gust));
+          }
+          const xf=Math.floor(sr*.15);
+          for(let i=0;i<xf;i++){ const k=i/xf; d[i]=d[i]*k+d[len-xf+i]*(1-k); }
+          return d;
+        }
+        case "campCanvas":{
+          const len=Math.floor(sr*3.5),d=new Float32Array(len);
+          let lp=0;
+          for(let i=0;i<len;i++){
+            const t=i/sr; lp=.78*lp+.22*(Math.random()*2-1);
+            const flap=Math.pow(.5+.5*Math.sin(t*2*Math.PI*2.0+Math.sin(t*2*Math.PI*.57)*1.8), 2.2);
+            const rustle=.32+.68*flap;
+            d[i]=Math.max(-1,Math.min(1,lp*rustle*1.45));
+          }
+          const xf=Math.floor(sr*.12);
+          for(let i=0;i<xf;i++){ const k=i/xf; d[i]=d[i]*k+d[len-xf+i]*(1-k); }
+          return d;
+        }
+        case "turbine":{
+          const data=new Float32Array(sr*3);
+          let hiss=0;
+          for(let i=0;i<data.length;i++){
+            const t=i/sr;hiss=.62*hiss+.38*(Math.random()*2-1);
+            data[i]=.58*hiss+.125*Math.sin(t*2*Math.PI*269+Math.sin(t*2*Math.PI))+.063*Math.sin(t*2*Math.PI*807);
+          }
+          return data;
+        }
+        case "wingFlap":{
+          const d=new Float32Array(Math.ceil(sr*1.15));
+          let lp=0;
+          for(let i=0;i<d.length;i++){
+            const t=i/sr; lp=.76*lp+.24*(Math.random()*2-1);
+            const beat=.45+.55*Math.pow(Math.abs(Math.sin(t*31.5+Math.sin(t*9)*1.4)),1.7);
+            const env=Math.min(1,t*14)*Math.exp(-t*2.4);
+            d[i]=lp*beat*env*.78;
+          }
+          return d;
+        }
+        case "owl":{
+          const d=new Float32Array(Math.ceil(sr*1.15));
+          let ph=0,air=0;
+          for(let i=0;i<d.length;i++){
+            const t=i/sr; air=.9*air+.1*(Math.random()*2-1);
+            let env=0,freq=385;
+            if(t<.26){ env=Math.sin(Math.min(1,t/.26)*Math.PI); freq=395-22*(t/.26); }
+            else if(t>.38&&t<1.05){ const u=(t-.38)/.67; env=Math.sin(u*Math.PI)*Math.pow(1-u,.35); freq=360-38*u+6*Math.sin(u*14); }
+            ph+=2*Math.PI*freq/sr;
+            d[i]=env*(.68*Math.sin(ph)+.14*Math.sin(2*ph)+.08*air);
+          }
+          return d;
+        }
+        case "metalCreak":{
+          const len=Math.ceil(sr*.92),d=new Float32Array(len);
+          let ph=0, ph2=0;
+          for(let i=0;i<len;i++){
+            const t=i/sr, env=Math.sin(Math.min(1,t/.92)*Math.PI)*Math.pow(1-t/.92,.4);
+            const f=175+42*Math.sin(t*4.8)+14*Math.sin(t*21);
+            ph+=2*Math.PI*f/sr; ph2+=2*Math.PI*(f*2.37)/sr;
+            const stick=.55+.45*Math.sin(t*34+Math.sin(t*9)*2);
+            d[i]=Math.max(-1,Math.min(1,(Math.sin(ph)*.45+Math.sin(ph2)*.32+Math.sin(3*ph)*.18)*env*stick*.6));
+          }
+          return d;
+        }
+        case "pulse":{
+          const hz=sr,a=new Float32Array(Math.ceil(hz*.35));
+          let n=0;
+          for(let i=0;i<a.length;i++){
+            const t=i/hz;n=.86*n+.14*(Math.random()*2-1);
+            for(const offset of [0,.155]){
+              const x=t-offset;if(x<0)continue;
+              const f=(offset?65:51)*x+.62*(1-Math.exp(-55*x));
+              a[i]+=(1-Math.exp(-350*x))*Math.exp(-24*x)*(offset?.62:1)*(.8*Math.sin(f*6.283)+.27*Math.sin(f*12.566)+.17*n);
+            }
+          }
+          return a;
+        }
+      }
+    }
+    const preparedEffects=new Map();
+    function effectBuffer(key){
+      const samples=preparedEffects.get(key)||effectSamples(key,ctx.sampleRate);
+      preparedEffects.delete(key);
+      const buf=ctx.createBuffer(1,samples.length,ctx.sampleRate);
+      buf.getChannelData(0).set(samples);
+      return buf;
+    }
+    function prepareEffects(){
+      if(!window.Worker)return;
+      let url;
+      try{
+        const source=`${effectSamples}
+          onmessage=({data:{keys,rate}})=>{
+            for(const key of keys){
+              const samples=effectSamples(key,rate);
+              postMessage({key,samples},[samples.buffer]);
+            }
+            close();
+          };`;
+        url=URL.createObjectURL(new Blob([source],{type:"text/javascript"}));
+        const worker=new Worker(url);
+        worker.onmessage=({data:{key,samples}})=>{
+          if(!B[key]&&!L[key])preparedEffects.set(key,samples);
+        };
+        worker.onerror=e=>{e.preventDefault();worker.terminate();};
+        worker.postMessage({rate:ctx.sampleRate,keys:["siegeHorn","waterfall","ruinsWind","campCanvas","turbine","wingFlap","owl","metalCreak","pulse"]});
+      }catch{ /* effectBuffer can always synthesize locally. */ }
+      finally{if(url)URL.revokeObjectURL(url);}
+    }
     function init(){
       if(ctx){ if(ctx.state==="suspended") ctx.resume().then(()=>startMenuThemeIfReady()).catch(()=>{}); else startMenuThemeIfReady(); return; }
       const AC=window.AudioContext||window.webkitAudioContext; if(!AC) return;
@@ -7810,19 +7963,44 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         ctx=new AC();
         master=ctx.createGain();
         master.gain.value=settings.muted?0:settings.vol;
-        wire();decodeAll();
+        wire();decodeAll();prepareEffects();
       }catch(e){ ctx=null; }
     }
     function setVol(){
       if(ctx&&master) master.gain.setTargetAtTime(settings.muted?0:settings.vol,ctx.currentTime,.05);
       startMenuThemeIfReady();
     }
+    function fadeLoop(l,v,tau){
+      if(l._v===v && l.tau===tau)return;
+      l._v=v; l.tau=tau;
+      const output=l.output||fx;
+      if(v>0 && l.parked){
+        l.g.disconnect();
+        l.g.connect(l.pan); l.pan.connect(output);
+        l.parked=false;
+      }
+      l.g.gain.setTargetAtTime(v,ctx.currentTime,tau);
+      if(l.idleTimer){ clearTimeout(l.idleTimer); l.idleTimer=0; }
+      if(v===0 && !l.parked){
+        // Keep the full fade and HRTF tail. Never bypass a nonzero gain, even
+        // if the audio clock was suspended while the timeout was pending.
+        l.idleTimer=setTimeout(()=>{
+          l.idleTimer=0;
+          if(l._v!==0 || l.g.gain.value!==0)return;
+          l.g.disconnect(); l.pan.disconnect();
+          l.g.connect(output); l.parked=true;
+        },18*tau*1000);
+      }
+    }
+    function fadeWorld(tau){
+      if(ctx)for(const k in L)if(k!=="menuTheme")fadeLoop(L[k],0,tau);
+      _audAcc=0.06;
+    }
     function set(n,v){
       const l=L[n];
       if(!l||!ctx) return;
       if(l._v!==undefined && Math.abs(l._v-v)<0.002 && (v>0||l._v===0)) return;
-      l._v=v;
-      l.g.gain.setTargetAtTime(v,ctx.currentTime,.35);
+      fadeLoop(l,v,.35);
     }
     function playUiBuf(key, vol=0.32, rMin=0.96, rMax=1.04){
       if(!ctx||!ui||settings.muted) return;
@@ -7974,8 +8152,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           }
         }
       },
-      silence(){ if(ctx) for(const k in L){ if(k==="menuTheme") continue; L[k]._v=0; L[k].g.gain.setTargetAtTime(0,ctx.currentTime,.2); } rotorHold=0; _audAcc=0.06; },
-      pause(v){ if(v&&ctx){ for(const k in L){ if(k==="menuTheme") continue; L[k]._v=0; L[k].g.gain.setTargetAtTime(0,ctx.currentTime,.08); } _audAcc=0.06; } },
+      silence(){ fadeWorld(.2); rotorHold=0; },
+      pause(v){ if(v&&ctx)fadeWorld(.08); },
       step(water,snow,wood,ref=null){
         stepsN++;
         footfall(surface(water,snow,wood),1,ref);
@@ -8069,35 +8247,12 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       growl(ref){ play("growl",.76,.90,1.06,0,ref); },
       pulse(severity){
         if(!ctx||settings.muted)return;
-        if(!B.pulse){
-          const hz=ctx.sampleRate,b=ctx.createBuffer(1,Math.ceil(hz*.35),hz),a=b.getChannelData(0);
-          let n=0;
-          for(let i=0;i<a.length;i++){
-            const t=i/hz;n=.86*n+.14*(Math.random()*2-1);
-            for(const offset of [0,.155]){
-              const x=t-offset;if(x<0)continue;
-              const f=(offset?65:51)*x+.62*(1-Math.exp(-55*x));
-              a[i]+=(1-Math.exp(-350*x))*Math.exp(-24*x)*(offset?.62:1)*(.8*Math.sin(f*6.283)+.27*Math.sin(f*12.566)+.17*n);
-            }
-          }
-          B.pulse=b;
-        }
+        if(!B.pulse)B.pulse=effectBuffer("pulse");
         play("pulse",.11+severity*.67,.98,1.02);
       },
       horn(ref){
         if(!ctx||settings.muted)return;
-        if(!B.siegeHorn){
-          const rate=ctx.sampleRate,buf=ctx.createBuffer(1,Math.ceil(rate*3.2),rate),data=buf.getChannelData(0);
-          let phase=0,air=0;
-          for(let i=0;i<data.length;i++){
-            const t=i/rate,wind=Math.max(0,Math.min(t*9,1,(2.65-t)*1.55));
-            air=.91*air+.09*(Math.random()*2-1);
-            phase+=2*Math.PI*(90+19*(1-Math.exp(-5*t))+1.4*Math.sin(25*t)+air*4-14*Math.max(0,t-1.97))/rate;
-            const brass=Math.tanh(1.65*Math.sin(phase)+.55*Math.sin(2*phase+.21)+.33*Math.sin(3*phase)+.14*Math.sin(5*phase));
-            data[i]=wind*(.57*brass+.09*Math.sin(4*phase+.12)+air*.15)+.21*(data[i-Math.floor(.24*rate)]||0)+.105*(data[i-Math.floor(.41*rate)]||0);
-          }
-          B.siegeHorn=buf;
-        }
+        if(!B.siegeHorn)B.siegeHorn=effectBuffer("siegeHorn");
         const pos=ref||(typeof CITADEL!=="undefined"?{x:CITADEL.x,y:heightAt(CITADEL.x,CITADEL.z)+4,z:CITADEL.z,exactY:true}:bodyPos(2));
         play("siegeHorn",1.25,.99,1.01,0,pos,0,false,{refDistance:16,maxDistance:320,rolloffFactor:.55});
       },
@@ -8128,39 +8283,17 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       bark(ref){ play("bark",.72,.92,1.10,0,ref); },
       owl(ref){
         if(!ctx||settings.muted)return;
-        if(!B.owl){
-          const sr=ctx.sampleRate,b=ctx.createBuffer(1,Math.ceil(sr*1.15),sr),d=b.getChannelData(0);
-          let ph=0,air=0;
-          for(let i=0;i<d.length;i++){
-            const t=i/sr; air=.9*air+.1*(Math.random()*2-1);
-            let env=0,freq=385;
-            if(t<.26){ env=Math.sin(Math.min(1,t/.26)*Math.PI); freq=395-22*(t/.26); }
-            else if(t>.38&&t<1.05){ const u=(t-.38)/.67; env=Math.sin(u*Math.PI)*Math.pow(1-u,.35); freq=360-38*u+6*Math.sin(u*14); }
-            ph+=2*Math.PI*freq/sr;
-            d[i]=env*(.68*Math.sin(ph)+.14*Math.sin(2*ph)+.08*air);
-          }
-          B.owl=b;
-        }
+        if(!B.owl)B.owl=effectBuffer("owl");
         play("owl",.24,.90,1.08,0,ref,0,false,{refDistance:7,maxDistance:85,rolloffFactor:.85});
       },
       flock(ref){
         if(!ctx||settings.muted)return;
-        if(!B.wingFlap){
-          const sr=ctx.sampleRate,b=ctx.createBuffer(1,Math.ceil(sr*1.15),sr),d=b.getChannelData(0);
-          let lp=0;
-          for(let i=0;i<d.length;i++){
-            const t=i/sr; lp=.76*lp+.24*(Math.random()*2-1);
-            const beat=.45+.55*Math.pow(Math.abs(Math.sin(t*31.5+Math.sin(t*9)*1.4)),1.7);
-            const env=Math.min(1,t*14)*Math.exp(-t*2.4);
-            d[i]=lp*beat*env*.78;
-          }
-          B.wingFlap=b;
-        }
+        if(!B.wingFlap)B.wingFlap=effectBuffer("wingFlap");
         play("wingFlap",.34,.88,1.14,0,ref);
         play("bird",.16,.96,1.18,.08,ref);
       },
       waterfall(gain,ref,distM=20,winter=false){
-        if(!ctx||settings.muted){ if(L.waterfall&&ctx) L.waterfall.g.gain.setTargetAtTime(0,ctx.currentTime,.2); return; }
+        if(!ctx||settings.muted){ if(L.waterfall&&ctx) fadeLoop(L.waterfall,0,.2); return; }
         if(!L.waterfall){
           if(gain<=.002) return;
           const pan=spatial(),g=ctx.createGain(),bp=ctx.createBiquadFilter(),lp=ctx.createBiquadFilter();
@@ -8168,18 +8301,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           lp.type="lowpass"; lp.frequency.value=2200;
           g.gain.value=0;
           bp.connect(lp); lp.connect(g); g.connect(pan); pan.connect(fx);
-          const sr=ctx.sampleRate,len=sr*4,buf=ctx.createBuffer(1,len,sr),d=buf.getChannelData(0);
-          let b0=0,b1=0,b2=0,sp=0;
-          for(let i=0;i<len;i++){
-            const t=i/sr, w=Math.random()*2-1;
-            b0=.994*b0+w*.055; b1=.962*b1+w*.115; b2=.80*b2+w*.24;
-            sp=.55*sp+w*.45;
-            const surge=.86+.11*Math.sin(t*2*Math.PI*.5)+.06*Math.sin(t*2*Math.PI*1.25+.7);
-            const drop=(Math.sin(t*2*Math.PI*7.5+Math.sin(t*13))>.82)?sp*.16:0;
-            d[i]=Math.max(-1,Math.min(1,((b0+b1+b2)*.42+drop)*surge));
-          }
-          const xf=Math.floor(sr*.12);
-          for(let i=0;i<xf;i++){ const k=i/xf; d[i]=d[i]*k+d[len-xf+i]*(1-k); }
+          const buf=effectBuffer("waterfall");
           const s=ctx.createBufferSource(); s.buffer=buf; s.loop=true; s.connect(bp); s.start();
           pan.refDistance=7.5; pan.maxDistance=74; pan.rolloffFactor=1.12;
           L.waterfall={g,s,pan,lp};
@@ -8189,25 +8311,17 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         const prox=clamp(1-distM/68,0,1);
         const targetHz=winter?(750+prox*520):(820+prox*prox*2650);
         L.waterfall.lp.frequency.setTargetAtTime(targetHz,now,.3);
-        L.waterfall.g.gain.setTargetAtTime(Math.max(0,gain),now,.25);
+        fadeLoop(L.waterfall,Math.max(0,gain),.25);
       },
       ruinsAmbient(gain,windPow=1,ref=null){
-        if(!ctx||settings.muted){ if(L.ruinsWind&&ctx) L.ruinsWind.g.gain.setTargetAtTime(0,ctx.currentTime,.25); return; }
+        if(!ctx||settings.muted){ if(L.ruinsWind&&ctx) fadeLoop(L.ruinsWind,0,.25); return; }
         if(!L.ruinsWind){
           if(gain<=.002) return;
           const pan=spatial(),g=ctx.createGain(),f1=ctx.createBiquadFilter(),f2=ctx.createBiquadFilter();
           f1.type="bandpass"; f1.frequency.value=275; f1.Q.value=4.8;
           f2.type="bandpass"; f2.frequency.value=515; f2.Q.value=6.2;
           g.gain.value=0;
-          const sr=ctx.sampleRate,len=sr*4,buf=ctx.createBuffer(1,len,sr),d=buf.getChannelData(0);
-          let n=0;
-          for(let i=0;i<len;i++){
-            const t=i/sr; n=.94*n+.06*(Math.random()*2-1);
-            const gust=.65+.35*Math.sin(t*2*Math.PI*.25)+.18*Math.sin(t*2*Math.PI*.75+1.2);
-            d[i]=Math.max(-1,Math.min(1,n*2.6*gust));
-          }
-          const xf=Math.floor(sr*.15);
-          for(let i=0;i<xf;i++){ const k=i/xf; d[i]=d[i]*k+d[len-xf+i]*(1-k); }
+          const buf=effectBuffer("ruinsWind");
           const s=ctx.createBufferSource(); s.buffer=buf; s.loop=true;
           s.connect(f1); s.connect(f2); f1.connect(g); f2.connect(g); g.connect(pan); pan.connect(fx);
           s.start();
@@ -8218,7 +8332,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         if(ref) place(L.ruinsWind.pan,ref.x,ref.y,ref.z);
         L.ruinsWind.f1.frequency.setTargetAtTime(255+windPow*36,now,.4);
         L.ruinsWind.f2.frequency.setTargetAtTime(485+windPow*55,now,.4);
-        L.ruinsWind.g.gain.setTargetAtTime(Math.max(0,gain),now,.3);
+        fadeLoop(L.ruinsWind,Math.max(0,gain),.3);
       },
       relayPing(ref){
         if(!ctx||settings.muted) return;
@@ -8239,37 +8353,17 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       },
       metalCreak(ref){
         if(!ctx||settings.muted) return;
-        if(!B.metalCreak){
-          const sr=ctx.sampleRate,len=Math.ceil(sr*.92),b=ctx.createBuffer(1,len,sr),d=b.getChannelData(0);
-          let ph=0, ph2=0;
-          for(let i=0;i<len;i++){
-            const t=i/sr, env=Math.sin(Math.min(1,t/.92)*Math.PI)*Math.pow(1-t/.92,.4);
-            const f=175+42*Math.sin(t*4.8)+14*Math.sin(t*21);
-            ph+=2*Math.PI*f/sr; ph2+=2*Math.PI*(f*2.37)/sr;
-            const stick=.55+.45*Math.sin(t*34+Math.sin(t*9)*2);
-            d[i]=Math.max(-1,Math.min(1,(Math.sin(ph)*.45+Math.sin(ph2)*.32+Math.sin(3*ph)*.18)*env*stick*.6));
-          }
-          B.metalCreak=b;
-        }
+        if(!B.metalCreak)B.metalCreak=effectBuffer("metalCreak");
         play("metalCreak",.14,.86,1.12,0,ref);
       },
       campAmbient(gain,windPow=1,ref=null){
-        if(!ctx||settings.muted){ if(L.campCanvas&&ctx) L.campCanvas.g.gain.setTargetAtTime(0,ctx.currentTime,.25); return; }
+        if(!ctx||settings.muted){ if(L.campCanvas&&ctx) fadeLoop(L.campCanvas,0,.25); return; }
         if(!L.campCanvas){
           if(gain<=.002) return;
           const pan=spatial(),g=ctx.createGain(),bp=ctx.createBiquadFilter();
           bp.type="bandpass"; bp.frequency.value=540; bp.Q.value=1.15;
           g.gain.value=0;
-          const sr=ctx.sampleRate,len=Math.floor(sr*3.5),buf=ctx.createBuffer(1,len,sr),d=buf.getChannelData(0);
-          let lp=0;
-          for(let i=0;i<len;i++){
-            const t=i/sr; lp=.78*lp+.22*(Math.random()*2-1);
-            const flap=Math.pow(.5+.5*Math.sin(t*2*Math.PI*2.0+Math.sin(t*2*Math.PI*.57)*1.8), 2.2);
-            const rustle=.32+.68*flap;
-            d[i]=Math.max(-1,Math.min(1,lp*rustle*1.45));
-          }
-          const xf=Math.floor(sr*.12);
-          for(let i=0;i<xf;i++){ const k=i/xf; d[i]=d[i]*k+d[len-xf+i]*(1-k); }
+          const buf=effectBuffer("campCanvas");
           const s=ctx.createBufferSource(); s.buffer=buf; s.loop=true;
           s.connect(bp); bp.connect(g); g.connect(pan); pan.connect(fx);
           s.start();
@@ -8279,7 +8373,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         const now=ctx.currentTime;
         if(ref) place(L.campCanvas.pan,ref.x,ref.y,ref.z);
         L.campCanvas.bp.frequency.setTargetAtTime(440+windPow*185,now,.3);
-        L.campCanvas.g.gain.setTargetAtTime(Math.max(0,gain),now,.25);
+        fadeLoop(L.campCanvas,Math.max(0,gain),.25);
       },
       lanternFlicker(ref){
         if(!ctx||settings.muted) return;
@@ -8304,12 +8398,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           const pan=spatial(),g=ctx.createGain(),tone=ctx.createBiquadFilter();
           tone.type='lowpass';tone.frequency.value=2400;g.gain.value=0;
           tone.connect(g);g.connect(pan);pan.connect(fx);
-          const buf=ctx.createBuffer(1,ctx.sampleRate*3,ctx.sampleRate),data=buf.getChannelData(0);
-          let hiss=0;
-          for(let i=0;i<data.length;i++){
-            const t=i/ctx.sampleRate;hiss=.62*hiss+.38*(Math.random()*2-1);
-            data[i]=.58*hiss+.125*Math.sin(t*2*Math.PI*269+Math.sin(t*2*Math.PI))+.063*Math.sin(t*2*Math.PI*807);
-          }
+          const buf=effectBuffer("turbine");
           const s=ctx.createBufferSource();s.buffer=buf;s.loop=true;s.connect(tone);s.start();
           L.turbine={g,s,pan,tone};
         }
@@ -8321,7 +8410,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           l.s.playbackRate.setTargetAtTime((l===L.turbine?.92:1)+(S.rescueT>10?.09:0)+.008*Math.sin(now*2.3),now,.22);
         }
         L.turbine.tone.frequency.setTargetAtTime(580+2800*level,now,.15);
-        L.turbine.g.gain.setTargetAtTime(.34*level,now,.12);
+        fadeLoop(L.turbine,.34*level,.12);
         rotorHold=.4;set('rotor',.73*level);
       },
       filmEar(){
@@ -8333,7 +8422,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           ear.upX.value=0; ear.upY.value=1; ear.upZ.value=0;
         }else ear.setOrientation(aim.x,aim.y,aim.z,0,1,0);
       },
-      rotor(v){ if(!v&&L.turbine&&rotorHold>0){L.turbine.g.gain.setTargetAtTime(0,ctx.currentTime,.16);rotorHold=0;}if(v>.01){ rotorHold=.4; set("rotor",clamp(v*.68,0,.68)); } else set("rotor",0); },
+      rotor(v){ if(!v&&L.turbine&&rotorHold>0){fadeLoop(L.turbine,0,.16);rotorHold=0;}if(v>.01){ rotorHold=.4; set("rotor",clamp(v*.68,0,.68)); } else set("rotor",0); },
       radio(ref){
         const pos=ref||(typeof TOWER!=="undefined"&&typeof deckY!=="undefined"?{x:TOWER.x-.3,y:deckY+1.0,z:TOWER.z-.7,exactY:true}:handPos(.5,0,-.1));
         play("radio",.68,.98,1.02,0,pos,0,false,{refDistance:3.5,maxDistance:45,rolloffFactor:.9});
@@ -9279,6 +9368,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       scheduleSunShadow(reflected);
       forestBatches.prepareView(camera);
       forestBatches.prepareShadows();
+      cullDetails(true,usePost||singleSampleCanvas,mirrorMat,canvas.width,canvas.height);
       if(usePost){
         if(smaaPass)smaaPass.enabled=GFX_PRESETS[settings.gfx].tier===3;
         composer.render();
@@ -9287,7 +9377,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         renderer.render(scene, camera);
         window._sceneDrawCalls=renderer.info.render.calls;window._sceneTriangles=renderer.info.render.triangles;
       }
-    }finally{scene.matrixWorldAutoUpdate=auto;}
+    }finally{restoreDetails();scene.matrixWorldAutoUpdate=auto;}
   }
   initPostFX();
 
@@ -11444,15 +11534,65 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   const lakeGeo=new THREE.BufferGeometry();
   const waterTiles=new Map(),waterPoint=new THREE.Vector3();
   const _terrainPosArr=pos.array, _invTerrainStep=1/terrainStep;
-  // Conservative height test along a fan from the eye to a water tile. Cull
-  // only if the *lowest* terrain vertex spanning the fan hides even a wave crest.
-  function waterVisible(box){
+  // Static detail meshes can be behind a hill even when the building's roof
+  // is visible. Cache bounds once and leave light sources and moving foliage alone.
+  const detailGroups=[], detailMeshes=[], hiddenDetails=[];
+  const singleSampleCanvas=renderer.getContext().getContextAttributes()?.antialias===false;
+  function cacheDetailBounds(){
+    for(const root of detailGroups){
+      root.updateMatrixWorld(true);
+      root.traverse(o=>{
+        if(!o.isMesh || o.customDepthMaterial || o.layers.mask!==1)return;
+        const box=new THREE.Box3().setFromObject(o);
+        if(box.isEmpty())return;
+        o.matrixAutoUpdate=false;
+        o.matrixWorldAutoUpdate=false;
+        detailMeshes.push({mesh:o,box,glass:o.material.transmission>0});
+      });
+    }
+  }
+  // Even one fragment of refractive glass requests a second full opaque pass.
+  // On single-sample targets reject only boxes covering no pixel centre. Leave
+  // an extra margin for subpixel quantization and float matrix rounding.
+  const corner=new THREE.Vector3();
+  function coversPixel(box,vp,w,h){
+    const a=box.min,b=box.max;
+    let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
+    for(let i=0;i<8;i++){
+      corner.set(i&1?b.x:a.x,i&2?b.y:a.y,i&4?b.z:a.z).applyMatrix4(vp);
+      if(corner.z< -1 || corner.z>1)return true;
+      const x=(corner.x+1)*w*.5,y=(corner.y+1)*h*.5;
+      left=Math.min(left,x);right=Math.max(right,x);
+      bottom=Math.min(bottom,y);top=Math.max(top,y);
+    }
+    return Math.ceil(left-.55)<=right-.45 && Math.ceil(bottom-.55)<=top-.45;
+  }
+  function cullDetails(main,singleSample,vp,w,h){
+    const p=camera.position;
+    const checkGround=main && terrain.visible && p.y>surfaceY(p.x,p.z)+.25;
+    for(const {mesh,box,glass} of detailMeshes){
+      if(!main&&!glass)continue;
+      if((main&&S.inBunker) || (checkGround&&!terrainVisible(box,glass ? .009 : .045)) ||
+         (glass&&singleSample&&!coversPixel(box,vp,w,h))){
+        // The sun and moon also see layer 1, so off-camera shadows survive.
+        mesh.layers.set(1);
+        hiddenDetails.push(mesh);
+      }
+    }
+  }
+  function restoreDetails(){
+    for(const m of hiddenDetails)m.layers.set(0);
+    hiddenDetails.length=0;
+  }
+
+  // A terrain cross-section must hide the entire box, including its top edge.
+  function terrainVisible(box,step=.045){
     if(!mirFrustum.intersectsBox(box))return false;
     const p=camera.position,a=box.min,b=box.max;
     const cx=(a.x+b.x)*.5-p.x, cz=(a.z+b.z)*.5-p.z;
     if(cx*cx+cz*cz<1024)return true;
     const px=p.x, py=p.y, pz=p.z, dax=a.x-px, dbx=b.x-px, daz=a.z-pz, dbz=b.z-pz, dby=b.y-py;
-    for(let t=.045;t<.97;t+=.045){
+    for(let t=step;t<.97;t+=step){
       let x0=Math.floor((px+dax*t+terrainHalf)*_invTerrainStep), x1=Math.ceil((px+dbx*t+terrainHalf)*_invTerrainStep);
       let z0=Math.floor((pz+daz*t+terrainHalf)*_invTerrainStep), z1=Math.ceil((pz+dbz*t+terrainHalf)*_invTerrainStep);
       if(x0<0)x0=0; if(x1>terrainCells)x1=terrainCells;
@@ -11571,7 +11711,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     let changed=false;
     for(let ti=0;ti<wetTiles.length;ti++){
       const tile=wetTiles[ti];
-      const visible=submerged?mirFrustum.intersectsBox(tile.bounds):waterVisible(tile.bounds);
+      const visible=submerged?mirFrustum.intersectsBox(tile.bounds):terrainVisible(tile.bounds);
       if(tile.visible!==visible){tile.visible=visible;changed=true;}
     }
     if(changed){
@@ -11711,8 +11851,9 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     try{
       lake.visible=false;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=false;
       forestBatches.prepareView(cam,limitMirror(w,h));
+      cullDetails(false,true,waterU.uMirrorVP.value,w,h);
       renderer.setRenderTarget(mirrorRT);renderer.render(scene,cam);waterU.tMirror.value=mirrorRT.texture;
-    }finally{lake.visible=vis;renderer.setRenderTarget(prev);renderer.shadowMap.autoUpdate=auto;renderer.shadowMap.needsUpdate=dirty}
+    }finally{restoreDetails();lake.visible=vis;renderer.setRenderTarget(prev);renderer.shadowMap.autoUpdate=auto;renderer.shadowMap.needsUpdate=dirty}
     return true;
   }
 
@@ -14139,7 +14280,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   /* Unscaled world prop group so CC0 photogrammetry assets preserve exact proportions */
   const towerProps=new THREE.Group();
   towerProps.position.set(TOWER.x, towerY, TOWER.z);
-  scene.add(towerProps);
+  scene.add(towerProps);detailGroups.push(towerProps);
   {
     const gOff=(dx,dz)=>heightAt(TOWER.x+dx, TOWER.z+dz)-towerY;
     /* Hanging oil lantern inside lookout cab + glowing warm filament core */
@@ -17894,7 +18035,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     };
     const treeLive=new THREE.Group();
     treeLive.position.set(x,y,z);
-    scene.add(treeLive);
+    scene.add(treeLive);detailGroups.push(treeLive);
     const thGround=(dx,dz)=>heightAt(x+dx,z+dz)-y;
 
     // 1. Twin ancient gnarled support oaks with root buttresses, heavy structural limbs & real oakMat foliage canopies
@@ -18065,7 +18206,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const concrete=matBunkerConcrete,iron=M.iron,black=matDarkTimber,steel=M.steel;
     const depotProps=new THREE.Group();
     depotProps.position.set(x,y,z);
-    scene.add(depotProps);
+    scene.add(depotProps);detailGroups.push(depotProps);
     const dBeam=(ax,ay,az,bx,by,bz,thick,mat=iron)=>{
       const va=new THREE.Vector3(ax,ay,az), vb=new THREE.Vector3(bx,by,bz);
       const dir=vb.clone().sub(va), len=dir.length();
@@ -34923,7 +35064,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 3.6</small>`;
+      <small class="menu-version">Version: Beta 3.7</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
@@ -35825,6 +35966,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       ]);
       await Promise.race([_pbrQueue, new Promise(r=>setTimeout(r, 15000))]);
     }
+    cacheDetailBounds();
     _updLoadUI("Compiling graphics shaders for smooth performance…");
     const fill=$("loadBarFill"), pctEl=$("loadPct");
     if(fill) fill.style.width="96%";
