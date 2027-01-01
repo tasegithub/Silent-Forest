@@ -11584,6 +11584,35 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     firearmModels.set(kind,g);return g;
   }
   const gunMount=new THREE.Group();
+  // Use the soldier's skinned arms. Keep the shoulder midpoint just below the
+  // eye and solve in camera space so looking around never loses the stroke.
+  function poseSwimArms(bn,solve,basis){
+    const group=playerModel.group, m=swimMoveBlend, mix=THREE.MathUtils.lerp;
+    const local=bone=>group.worldToLocal(bone.getWorldPosition(new THREE.Vector3()));
+    const view=group.quaternion.clone().invert().multiply(camera.quaternion);
+    const offset=(x,y,z)=>new THREE.Vector3(-x,y,-z).applyQuaternion(view);
+    const eye=group.worldToLocal(camera.position.clone());
+    const center=local(bn.rArm).lerp(local(bn.lArm),.5);
+    playerModel.glb.position.add(eye.clone().add(offset(0,-.19,.085)).sub(center));
+    for(const side of ["r","l"]){
+      const sign=side==="l"?1:-1, phase=swimPhase+(sign>0?Math.PI:0);
+      const pull=Math.sin(phase), reach=Math.cos(phase), recover=Math.max(0,-pull);
+      const upper=bn[side+"Arm"],fore=bn[side+"Fore"],handBone=bn[side+"Hand"];
+      const shoulder=local(upper),elbow=local(fore);
+      const a=shoulder.distanceTo(elbow),b=elbow.distanceTo(local(handBone));
+      // Scull at rest. Alternate the forward catch, downward pull and wide recovery.
+      const target=eye.clone().add(offset(
+        sign*mix(.205+.055*pull,.205-.065*reach+.08*recover,m),
+        mix(-.165+.025*reach,-.15-.085*pull+.045*reach,m),
+        mix(.43+.025*reach,.39+.128*reach,m)));
+      const pole=shoulder.clone().add(offset(sign*.36,-.31+.39*recover*m,-.12));
+      // The rig’s local +Z points toward the right thumb and left pinky.
+      const palm=offset(1,sign*(.16+.38*recover*m),0);
+      solve(upper,fore,target,pole,palm,palm,a,b);
+      basis(handBone,offset(sign*(.22*recover*m-.12),-.04-.38*pull*m,1),palm);
+      for(const finger of bn[side+"Fingers"])finger.rotation.z=.06+.16*m*Math.max(0,pull);
+    }
+  }
   function poseFirearm(bn,solve,basis,fp){
     const kind=S.heldItem,pistol=kind==="pistol",rifle=kind==="rifle";
     const gun=firearmModel(kind);
@@ -31030,13 +31059,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(returningDog?.recalling&&elapsed>=returningDog.relocateAt)tryRecallPlacement(returningDog);
     const hasGlbPlayer=!!(playerModel.glb&&playerModel.mixer);
     const isBuildTool=buildMode==="dismantle"||buildMode==="repair";
-    const useFpSwim=!thirdPerson&&S.swimming&&!climbState;
+    const useFpSwim=!thirdPerson&&S.swimming&&!climbState&&hasGlbPlayer&&
+      armViews.some(v=>v.arms.index.count)&&["lArm","lFore","lHand","rArm","rFore","rHand"].every(k=>playerModel.bones[k]);
     const useFpBow=!thirdPerson&&!isBuildTool&&S.equip==="bow"&&!S.swimming&&!climbState&&!sleepAnim;
-    const useTrueFP=!thirdPerson&&hasGlbPlayer&&!useFpSwim&&!useFpBow;
+    const useTrueFP=!thirdPerson&&hasGlbPlayer&&(!S.swimming||useFpSwim)&&!useFpBow;
     hand.visible=!useTrueFP&&!useFpBow&&!climbState&&!thirdPerson;
     /* Actualizare model 3D jucător (Soldier.glb în 3PS și True First-Person; viewmodel dedicat la înot și arc 1PS) */
     if(playerModel.group){
-      showArmView(useTrueFP&&!!equippedGun);
+      showArmView(useFpSwim||useTrueFP&&!!equippedGun);
       playerModel.group.visible=!scoped&&(thirdPerson||useTrueFP);
       if(playerModel.bones.head) playerModel.bones.head.scale.setScalar(useTrueFP?0.00001:1);
       if(playerModel.bones.neck) playerModel.bones.neck.scale.setScalar(useTrueFP?0.00001:1);
@@ -31055,7 +31085,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(S.swimming) playerFaceYaw+=clamp(dYaw*swimEase,-5*dt,5*dt);
         else playerFaceYaw+=useTrueFP||equippedGun?dYaw:dYaw*Math.min(1,dt*(bowDraw?18:12));
         playerModel.group.position.set(S.px,S.py,S.pz);
-        playerModel.group.rotation.y=seat?seat.o.rot:playerFaceYaw;
+        playerModel.group.rotation.y=useFpSwim?S.yaw+Math.PI:seat?seat.o.rot:playerFaceYaw;
         if(thirdPerson&&chill>0&&!godMode){
           const quiver=.016*chill*Math.sin(elapsed*64);
           playerModel.group.position.x+=quiver*Math.cos(playerFaceYaw);
@@ -31276,7 +31306,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               if(bn.lFore) rotChar(bn.lFore,1,0,0,-0.42);
             }
           }
-          if(equippedGun&&bn.rHand&&bn.lHand){
+          if(useFpSwim){
+            poseSwimArms(bn,solveLimbCharIK,setBoneCharBasis);
+          }else if(equippedGun&&bn.rHand&&bn.lHand){
             poseFirearm(bn,solveLimbCharIK,setBoneCharBasis,useTrueFP);
             if(scoped)camera.position.set(S.px,S.py+camH-.09,S.pz);
           }else if(bowPose&&!useTrueFP&&bn.lArm&&bn.rArm){
@@ -31553,7 +31585,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           if(playerModel.boneArmorParts){
             const hasArmor=S.armor>0;
             for(const ap of playerModel.boneArmorParts){
-              ap.visible=hasArmor&&!(useTrueFP&&equippedGun)&&!(useTrueFP&&ap.userData.hideInFP);
+              ap.visible=hasArmor&&!useFpSwim&&!(useTrueFP&&equippedGun)&&!(useTrueFP&&ap.userData.hideInFP);
             }
           }
         } else {
@@ -32690,7 +32722,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 2.4</small>`;
+      <small class="menu-version">Version: Beta 2.5</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
