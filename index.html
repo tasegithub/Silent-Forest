@@ -14556,7 +14556,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   /* ---- 8 Note de Jurnal (Lore colectabil în lume) ---- */
   let outpost=null;
   function depotFloor(x,z){
-    return outpost&&Math.abs(x-outpost.x)<3.4&&z>outpost.z-7.4&&z<outpost.z+1.2;
+    if(!outpost)return false;
+    const u=x-outpost.x,v=z-outpost.z;
+    return (Math.abs(u)<3.4&&v>-7.4&&v<1.2)||
+      (u>-13.4&&u<-5.6&&v>12.6&&v<23.4)||(u>6.6&&u<13.4&&v>9.6&&v<17.4);
   }
   const LORE_DEFS=[
     { id:"note1", title:"1. Emergency Note — Crash Camp",
@@ -16630,6 +16633,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     mergeStaticGroupByMaterial(g);
   }
   outpost=findClearing(-48,-599,24,2,6,7,14);
+  // Keep the original landmark wherever the expanded compound fits.
+  if(resources.some(r=>r.col&&Math.abs(r.x-outpost.x)<14.5+r.col.radius&&
+    r.z>outpost.z+3.5-r.col.radius&&r.z<outpost.z+30.5+r.col.radius)){
+    outpost=findClearing(-48,-599,32,4,14.5,7,30.5);
+  }
   const depotCase=makeCrate(outpost.x,outpost.z-5.3,false,{gun:"shotgun",title:"Depot 07 · Weapons Locker"});
   {
     const {x,y,z}=outpost,{g,box,solid}=landmark(outpost);
@@ -16642,12 +16650,104 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       c.strokeStyle="#ddd9ce";c.lineWidth=2;
       for(let i=-128;i<650;i+=16){c.beginPath();c.moveTo(i,0);c.lineTo(i+96,128);c.moveTo(i,0);c.lineTo(i-96,128);c.stroke();}
     })});
+    const ground=(u,v)=>surfaceY(x+u,z+v)-y;
+    // Short stepped panels follow the ridge without leaving gaps under the wire.
     function fence(u,v,len,side=false){
-      const p=mesh(new THREE.PlaneGeometry(len,2.8),wire,g);
-      p.position.set(u,1.1,v);p.rotation.y=side?Math.PI/2:0;
-      solid(u,v,side?.12:len,side?len:.12,2.7);
-      for(let i=-len/2;i<=len/2;i+=2)box(iron,u+(side?0:i),.75,v+(side?i:0),.13,4.2,.13);
-      for(const h of [.22,2.5,2.75])box(iron,u,h,v,side?.055:len,.052,side?len:.055);
+      const count=Math.ceil(len/3),span=len/count;
+      for(let i=0;i<count;i++){
+        const t=(i+.5)*span-len/2,a=u+(side?0:t),b=v+(side?t:0),base=ground(a,b);
+        const p=mesh(new THREE.PlaneGeometry(span,3.1),wire,g);
+        p.position.set(a,base+1,b);p.rotation.y=side?Math.PI/2:0;
+        solid(a,b,side?.12:span,side?span:.12,base+2.7,base-1);
+        for(const h of [.22,2.5,2.75])box(iron,a,base+h,b,side?.055:span,.052,side?span:.055);
+      }
+      for(let i=0;i<=count;i++){
+        const t=i*span-len/2,a=u+(side?0:t),b=v+(side?t:0);
+        box(iron,a,ground(a,b)+1.16,b,.13,3.92,.13);
+      }
+    }
+    // Cast foundations extend below the lowest corner on uneven ground.
+    function block(m,u,v,w,d,top){
+      const bottom=ground(u,v)-1-.18*Math.max(w,d);
+      box(m,u,(top+bottom)/2,v,w,top-bottom,d);
+      solid(u,v,w,d,top,bottom);
+    }
+    function placard(label,u,h,v,w){
+      const m=new THREE.MeshBasicMaterial({map:panelTexture(512,128,c=>{
+        c.fillStyle="#232d2d";c.fillRect(0,0,512,128);
+        c.strokeStyle=c.fillStyle="#ffcb67";c.lineWidth=6;c.strokeRect(5,5,502,118);
+        c.font="bold 72px monospace";c.textAlign="center";c.fillText(label,256,89,470);
+      })});
+      mesh(new THREE.PlaneGeometry(w,w/4),m,g).position.set(u,h,v);
+    }
+    // Loading yard. The broken west fence leads to the middle of the chicane.
+    fence(-14,6.5,5,true);fence(-14,21,18,true);
+    fence(14,12,16,true);fence(14,27,6,true);
+    for(const s of [-1,1]){
+      fence(10*s,4,8);
+      fence(8.5*s,30,11);
+      const h=ground(3*s,30);
+      block(concrete,3*s,30,.65,.85,h+3.7);
+      box(safetyPaint,3*s,h+1.6,30,.68,.52,.88);
+      box(amberLight,3*s,h+3.81,30,.36,.22,.36);
+    }
+    const gate=Math.max(ground(-3,30),ground(3,30))+4;
+    for(const s of [-1,1])box(iron,3*s,gate-1,30,.32,2,.32);
+    box(iron,0,gate,30,6.6,1.15,.36);
+    mesh(new THREE.PlaneGeometry(4,.96),sign,g).position.set(0,gate,30.2);
+
+    // West freight shed with open ends and a side exit facing the yard.
+    const roof=Math.max(ground(-13,13),ground(-13,23),ground(-6,13),ground(-6,23))+3.6;
+    box(iron,-9.5,roof,18,7.8,.22,10.8);
+    for(const u of [-13,-6])for(const v of [13,18,23]){
+      block(iron,u,v,.3,.3,roof);
+      box(safetyPaint,u,ground(u,v)+1.2,v,.32,.55,.32);
+    }
+    block(black,-13,18,.21,10,roof-.1);
+    for(const v of [13,18,23]){
+      box(black,-9.5,roof-.27,v,7,.36,.26);
+      box(amberLight,-9.5,roof-.48,v,1.6,.08,.18);
+    }
+    for(let i=-7;i<=7;i++)box(iron,-9.5+i*.5,roof+.15,18,.09,.1,10.8);
+    box(black,-9.5,roof-.42,23.21,3.8,.96,.15);
+    placard("FREIGHT",-9.5,roof-.42,23.3,3.6);
+    function freight(u,v,n){
+      const top=ground(u,v)+1.18*n;
+      block(M.crate,u,v,1.65,1.6,top);
+      for(let i=0;i<n;i++){
+        const h=top-i*1.18;
+        box(black,u,h-.06,v,1.7,.12,1.65);
+        for(const s of [-1,1])box(iron,u+s*.56,h-.59,v,.09,1.18,1.68);
+      }
+    }
+    freight(-11.7,15,2);freight(-10,15,1);freight(-7.1,19,2);freight(-11.6,21,1);
+    freight(-5,25,2);freight(-3.3,25,1);
+
+    // East checkpoint with two offset doorways and a slit overlooking the road.
+    const lintel=Math.max(ground(7,10),ground(13,10),ground(7,17),ground(13,17))+3.1;
+    box(concrete,10,lintel,13.5,6.8,.35,7.8);
+    block(concrete,13,13.5,.35,7,lintel);
+    block(concrete,9,10,4,.35,lintel);
+    block(concrete,7,12.25,.35,4.5,lintel);
+    block(concrete,10,17,6,.35,ground(10,17)+1.1);
+    for(const u of [7.55,12.45])block(concrete,u,17,1.1,.4,lintel);
+    box(iron,10,lintel-.46,17,4.2,.68,.4);
+    placard("CONTROL",10,lintel-.32,17.22,3.4);
+    box(amberLight,10,lintel-.22,13.5,1.7,.08,.26);
+    // Radio mast and paired aerials mark the checkpoint above the roofs.
+    for(const u of [11.4,12.2])box(iron,u,lintel+2.6,11,.12,5.2,.12);
+    for(let i=0;i<6;i++)box(iron,11.8,lintel+.6+i*.8,11,.08,1.14,.08).rotation.z=i%2?.78:-.78;
+    box(amberLight,11.8,lintel+5.25,11,1,.18,.18);
+    freight(11.8,14.8,1);
+    // Ribbed freight containers break the sightline from the outer gate.
+    for(const [u,v] of [[1,22],[8,26],[-3.6,17]]){
+      const top=ground(u,v)+2.55;
+      block(iron,u,v,5.4,2.3,top);
+      for(const s of [-1,1]){
+        for(let i=-6;i<=6;i++)box(black,u+i*.4,top-1.48,v+s*1.17,.09,2.96,.1);
+        box(safetyPaint,u,top-.18,v+s*1.24,5.4,.16,.05);
+      }
+      box(black,u,top,v,5.56,.12,2.52);
     }
     for(const s of [-1,1]){
       for(let i=0;i<6;i++){
@@ -16659,7 +16759,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       box(iron,s*2.8,1.22,-.1,.38,5,.48);
       for(let i=0;i<6;i++)box(iron,s*2.85,1,-i-1,.3,5,.16);
       box(amberLight,s*2.78,3.05,.19,.19,.29,.1);
-      fence(6*s,6.25,12,true);
+      fence(6*s,3.125,5.75,true);
+      fence(6*s,10.25,4,true);
       fence(4*s,12.25,4);
       // Staggered roadblocks leave alternating gaps.
       const u=s*1.45,v=s===1?8.9:4.6;
@@ -16680,12 +16781,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       box(amberLight,0,3.25,v,1.2,.08,.17);
     }
     // Lay the apron over the terrain triangles, including on sloping seeds.
-    const apron=new THREE.PlaneGeometry(5.86,8,18,24);
-    apron.rotateX(-Math.PI/2);
-    const slab=apron.attributes.position;
-    for(let i=0;i<slab.count;i++)slab.setY(i,surfaceY(x+slab.getX(i),z-3+slab.getZ(i))-y+.034);
-    apron.computeVertexNormals();
-    mesh(apron,concrete,g).position.z=-3;
+    function apron(u,v,w,d){
+      const geo=new THREE.PlaneGeometry(w,d,Math.ceil(w*3),Math.ceil(d*3));
+      geo.rotateX(-Math.PI/2);
+      const slab=geo.attributes.position;
+      for(let i=0;i<slab.count;i++)slab.setY(i,ground(u+slab.getX(i),v+slab.getZ(i))+.034);
+      geo.computeVertexNormals();
+      mesh(geo,concrete,g).position.set(u,0,v);
+    }
+    apron(0,-3,5.86,8);
+    apron(-9.5,18,7.8,10.8);
+    apron(10,13.5,6.8,7.8);
     depotCase.group.position.y=surfaceY(depotCase.x,depotCase.z)+.045;
     depotCase.group.rotation.y=0;
     // Ribbed steel blast doors, left open on their runners.
@@ -16709,7 +16815,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   LORE_DEFS.find(n=>n.id==="note1").text+=" The flight officer lost his 9mm case and the bunker key over a lake, "+bearingHint(SPAWN,LAKE)+" from camp. Dive under the orange buoy.";
   LORE_DEFS.find(n=>n.id==="note3").text+=" I left my sniper rifle in the observation post up in the trees, "+bearingHint(CABIN,treeHouse)+" from here. Look for yellow stripes on a ladder.";
-  LORE_DEFS.find(n=>n.id==="note4").text+=" Shotguns were transferred to Depot 07, "+bearingHint(BUNKER,outpost)+" from the bunker. Follow the northern ridge to the fenced tunnel. Two raiders patrol the gate.";
+  LORE_DEFS.find(n=>n.id==="note4").text+=" Shotguns were transferred to Depot 07, "+bearingHint(BUNKER,outpost)+" from the bunker. Follow the northern ridge to the fenced tunnel. Two raiders patrol the inner gate. Try the freight shed to the west or the checkpoint under the radio mast.";
   /* ---- Finalize GPU InstancedMesh Pools for ALL repeated world resources ---- */
   function _mergeSimpleCluster(parts){
     const pos=[], norm=[], uv=[];
@@ -31008,7 +31114,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         camera.position.set(tx,ty,tz);
       } else {
         // Retract the chase camera before it passes through a wall or ceiling.
-        if(houses.length||dist(S.px,S.pz,outpost.x,outpost.z)<20){
+        if(houses.length||dist(S.px,S.pz,outpost.x,outpost.z)<39){
           const dx=tx-S.px,dy=ty-pivY,dz=tz-S.pz;
           for(let j=1;j<=16;j++){
             const k=j/16,x=S.px+dx*k,y=pivY+dy*k,z=S.pz+dz*k;
@@ -32722,7 +32828,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 2.5</small>`;
+      <small class="menu-version">Version: Beta 2.6</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
