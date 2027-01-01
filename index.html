@@ -8505,6 +8505,9 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   };
   let _drsScale=1, _emaMs=16.6, _targetMs=16.8, _refreshSamples=0, _fastFrames=0;
   let drsMs=16.6, slowTime=0, stableTime=0;
+  // A failed upward probe should return to the last stable size. Avoid
+  // repeatedly reallocating the composer at a GPU/vsync boundary.
+  let drsProbeMs=0,drsRetryMs=4500,drsPrevious=1;
   const drsFloor=()=>settings.gfx==="ultra" && !coarse ? .84 : .76;
   function updateFrameTiming(ms){
     _emaMs+=(ms-_emaMs)*((ms>119 || isSoftwareGL) ? .15 : .08);
@@ -8521,9 +8524,23 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     slowTime=drsMs>_targetMs*1.18 ? slowTime+sample : 0;
     stableTime=drsMs<_targetMs*1.04 ? stableTime+sample : 0;
     const severe=drsMs>_targetMs*1.65;
+    const tabletUltra=coarse&&settings.gfx==="ultra";
+    if(drsProbeMs>0){
+      drsProbeMs-=sample;
+      if(drsProbeMs<=0)drsRetryMs=4500;
+    }
     let next=_drsScale;
     if(slowTime>=(severe?600:1300)) next=Math.max(drsFloor(),next-(severe?.12:.06));
-    else if(stableTime>=4500) next=Math.min(1,next+.04);
+    else if(stableTime>=drsRetryMs) next=Math.min(1,next+.04);
+    if(tabletUltra&&next>_drsScale){
+      drsPrevious=_drsScale;drsProbeMs=3500;
+    }else if(next<_drsScale){
+      if(tabletUltra&&drsProbeMs>0){
+        next=drsPrevious;
+        drsRetryMs=Math.min(36000,drsRetryMs*2);
+      }else drsRetryMs=4500;
+      drsProbeMs=0;
+    }
     if(next===_drsScale)return;
     slowTime=stableTime=0;
     _drsScale=+next.toFixed(2);
@@ -9016,12 +9033,12 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       uniform vec3 air;
       uniform mat4 clipToWorld;
       uniform vec3 origin;
-      float depthAt(vec2 uv){
-        float z=texture2D(zMap,uv).x;
+      float linearDepth(float z){
         return clipRange.x*clipRange.y/(clipRange.y-z*(clipRange.y-clipRange.x));
       }
-      vec3 viewPoint(vec2 uv){
-        vec4 p=clipToWorld*vec4(uv*2.-1.,texture2D(zMap,uv).r*2.-1.,1.);
+      float depthAt(vec2 uv){return linearDepth(texture2D(zMap,uv).x);}
+      vec3 viewPoint(vec2 uv,float depth){
+        vec4 p=clipToWorld*vec4(uv*2.-1.,depth*2.-1.,1.);
         return p.xyz/p.w-origin;
       }
       // Share the depth spiral between SSAO and single-bounce color transfer.
@@ -9042,7 +9059,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           d=mat2(-.737,.675,-.675,-.737)*d;
           vec2 uv=vUv+d*scale*((float(i)+1.)/count);
           if(any(greaterThan(abs(uv-.5),vec2(.5))))continue;
-          vec3 delta=viewPoint(uv)-v;
+          vec3 delta=viewPoint(uv,texture2D(zMap,uv).r)-v;
           float l=max(.001,length(delta));
           float weight=max(dot(n,delta)/l-.09,0.)*(1.-smoothstep(.06,1.2,l))*smoothstep(.004,.035,l);
           occ+=weight;
@@ -9060,13 +9077,22 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       float mist(vec3 v){
         float l=length(v);
         if(haze<=0.||tier<1.5||l<2.)return 0.;
-        vec3 ray=v/max(l,.01);
-        float total=0.,dist=min(112.,l),stepLen=dist/(tier>2.5?8.:5.);
+        float stepLen=min(112.,l)/(tier>2.5?8.:5.);
+        vec3 strideV=(v/l)*stepLen;
+        vec3 first=origin+strideV*.5;
+        // Equally spaced samples: sin(x+d) = 2*cos(d)*sin(x)-sin(x-d).
+        // All eight Ultra layers use the same two phase increments per ray.
+        vec2 phase=vec2(first.x*.17+first.z*.081+uTime*.13,first.z*.231+first.y*.225-uTime*.19);
+        vec2 delta=vec2(strideV.x*.17+strideV.z*.081,strideV.z*.231+strideV.y*.225);
+        vec2 wave=sin(phase),prev=sin(phase-delta),factor=2.*cos(delta);
+        float total=0.;
         for(int i=0;i<8;i++){
           if(tier<2.5&&i>=5)break;
-          vec3 pos=origin+ray*((float(i)+.5)*stepLen);
-          float w=sin(pos.x*.17+pos.z*.081+uTime*.13)+sin(pos.z*.231+pos.y*.225-uTime*.19);
-          total+=exp(-max(pos.y-1.3,0.)*.16)*(.75+.19*w)*stepLen;
+          float y=first.y+float(i)*strideV.y;
+          total+=exp(-max(y-1.3,0.)*.16)*(.75+.19*(wave.x+wave.y))*stepLen;
+          vec2 nextWave=factor*wave-prev;
+          prev=wave;
+          wave=nextWave;
         }
         return min(.5,1.-exp(-total*haze));
       }
@@ -9088,12 +9114,13 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         return mix(c * 12.92, 1.055 * pow(max(c, vec3(0.00001)), vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
       }
       void main(){
-        vec3 v=viewPoint(vUv);
+        float depth=texture2D(zMap,vUv).r;
+        vec3 v=viewPoint(vUv,depth);
         vec4 indirect=indirectLight(v);
         float ao=indirect.a,fog=mist(v);
         vec3 meter=texture2D(eyeMap,vec2(.5)).rgb;
         float focus=exp2(meter.g*9.)-1.;
-        float z=depthAt(vUv);
+        float z=linearDepth(depth);
         // Far field only. Keep the subject, nearby silhouettes and viewmodel sharp.
         float coc=smoothstep(focus+1.,focus+max(8.,focus*1.5),z);
         float radius=coc*meter.b*(8./1080.);
@@ -9131,7 +9158,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
             sUv += delta;
             vec3 tap = texture2D(tDiffuse, clamp(sUv, 0.002, 0.998)).rgb;
             float l = dot(tap, vec3(0.299, 0.587, 0.114));
-            shafts += smoothstep(12.,105.,depthAt(sUv))*max(tap, vec3(0.0)) * smoothstep(0.68, 2.2, l) * decay;
+            if(l>.68)shafts += smoothstep(12.,105.,depthAt(sUv))*max(tap, vec3(0.0)) * smoothstep(0.68, 2.2, l) * decay;
             decay *= 0.80;
           }
           float edgeMask = 1.0 - smoothstep(0.35, 1.05, length(vUv - uSunScreen));
@@ -9352,6 +9379,30 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     if(!sun.castShadow)lastSunTarget.setScalar(Infinity);
     else if(!deferredSunShadow)lastSunTarget.copy(sun.target.position);
   }
+  // Sample GPU time asynchronously only with the performance HUD open.
+  // A single outstanding query bounds memory even on throttled devices.
+  const frameStats={updateMs:0,renderMs:0,gpuMs:null};
+  let timerExt, pendingTimer=null, timerFrame=0;
+  renderer.domElement.addEventListener("webglcontextrestored",()=>{
+    timerExt=undefined;pendingTimer=null;frameStats.gpuMs=null;
+  });
+  function beginGpuSample(gl){
+    if(isSoftwareGL)return false;
+    if(timerExt===undefined)timerExt=gl.getExtension("EXT_disjoint_timer_query_webgl2");
+    if(!timerExt)return false;
+    if(pendingTimer){
+      const ready=gl.getQueryParameter(pendingTimer,gl.QUERY_RESULT_AVAILABLE);
+      const invalid=gl.getParameter(timerExt.GPU_DISJOINT_EXT);
+      if(!ready&&!invalid)return false;
+      frameStats.gpuMs=invalid?null:gl.getQueryParameter(pendingTimer,gl.QUERY_RESULT)/1e6;
+      gl.deleteQuery(pendingTimer);pendingTimer=null;
+    }
+    if(timerFrame++%15!==0)return false;
+    pendingTimer=gl.createQuery();
+    if(!pendingTimer)return false;
+    gl.beginQuery(timerExt.TIME_ELAPSED_EXT,pendingTimer);
+    return true;
+  }
   function renderFrame(){
     updateForestLOD();
     const usePost = composerActive && composer && (GFX_PRESETS[settings.gfx]||GFX_PRESETS.medium).postFX !== false;
@@ -9363,8 +9414,9 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     if(auto)scene.updateMatrixWorld();
     scene.matrixWorldAutoUpdate=false;
     try{
-      if(cullGround)cullGround();
-      const reflected=reflectLake();
+      const water=prepareWater();
+      if(cullGround)cullGround(water);
+      const reflected=reflectLake(water);
       scheduleSunShadow(reflected);
       forestBatches.prepareView(camera);
       forestBatches.prepareShadows();
@@ -9399,7 +9451,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     const budgetDpr=Math.sqrt(maxPixels/Math.max(1, innerWidth*innerHeight));
     if(!settings.autoDrs)_drsScale=1;
     else _drsScale=Math.max(drsFloor(),_drsScale);
-    if(!resizeOnly){ slowTime=stableTime=0; drsMs=_targetMs; }
+    if(!resizeOnly){ slowTime=stableTime=drsProbeMs=0; drsMs=_targetMs; drsRetryMs=4500; }
     let targetDpr=Math.min(p.dpr, maxSafeDpr, budgetDpr);
     if(isSoftwareGL) targetDpr=Math.min(targetDpr,p.tier===0?.76:1);
     targetDpr*=_drsScale;
@@ -10770,7 +10822,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       if(shadow)mesh.layers.set(1);
       mesh.visible=false;mesh.count=0;
       scene.add(mesh);lockBatch(mesh);
-      return {mesh,ids:new Uint32Array(group.capacity),dirty:false};
+      return {mesh,ids:new Uint32Array(group.capacity),first:0,last:-1};
     }
     for(const g of groups.values()){
       g.view=batch(g,false);
@@ -10808,7 +10860,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       for(let gi=0;gi<groupList.length;gi++){
         const b=shadow?groupList[gi].shadow:groupList[gi].view;
         if(!b)continue;
-        b.mesh.count=0;b.dirty=false;
+        b.mesh.count=0;b.first=b.ids.length;b.last=-1;
       }
       visible.length=0;
       if(!S.inBunker){
@@ -10858,7 +10910,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           }
           const j=b.mesh.count++;
           if(b.ids[j]===cBase+i)continue;
-          b.ids[j]=cBase+i; b.dirty=true;
+          b.ids[j]=cBase+i; if(j<b.first)b.first=j; b.last=j;
           const dst=b.mesh.instanceMatrix.array, d0=j<<4, s0=i<<4;
           dst[d0]=src[s0]; dst[d0+1]=src[s0+1]; dst[d0+2]=src[s0+2]; dst[d0+3]=src[s0+3];
           dst[d0+4]=src[s0+4]; dst[d0+5]=src[s0+5]; dst[d0+6]=src[s0+6]; dst[d0+7]=src[s0+7];
@@ -10871,10 +10923,16 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         if(!b)continue;
         const m=b.mesh;
         m.visible=m.count>0;
-        if(!b.dirty)continue;
-        m.instanceMatrix.clearUpdateRanges();
-        m.instanceMatrix.addUpdateRange(0,m.count*16);
-        m.instanceMatrix.needsUpdate=true;
+        if(b.last<b.first)continue;
+        const attr=m.instanceMatrix,prior=attr.updateRanges[0];
+        let start=b.first*16,end=(b.last+1)*16;
+        if(prior){
+          start=Math.min(start,prior.start);
+          end=Math.max(end,prior.start+prior.count);
+          attr.clearUpdateRanges();
+        }
+        attr.addUpdateRange(start,end-start);
+        attr.needsUpdate=true;
       }
     }
     return {
@@ -11567,12 +11625,16 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     }
     return Math.ceil(left-.55)<=right-.45 && Math.ceil(bottom-.55)<=top-.45;
   }
+  const terrainEye=new THREE.Vector3(Infinity,0,0);
+  let terrainEpoch=0;
   function cullDetails(main,singleSample,vp,w,h){
     const p=camera.position;
     const checkGround=main && terrain.visible && p.y>surfaceY(p.x,p.z)+.25;
-    for(const {mesh,box,glass} of detailMeshes){
+    if(checkGround&&!terrainEye.equals(p)){terrainEye.copy(p);terrainEpoch++;}
+    for(const detail of detailMeshes){
+      const {mesh,box,glass}=detail;
       if(!main&&!glass)continue;
-      if((main&&S.inBunker) || (checkGround&&!terrainVisible(box,glass ? .009 : .045)) ||
+      if((main&&S.inBunker) || (checkGround&&!terrainVisible(box,glass ? .009 : .045,detail)) ||
          (glass&&singleSample&&!coversPixel(box,vp,w,h))){
         // The sun and moon also see layer 1, so off-camera shadows survive.
         mesh.layers.set(1);
@@ -11586,8 +11648,16 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   }
 
   // A terrain cross-section must hide the entire box, including its top edge.
-  function terrainVisible(box,step=.045){
+  function terrainVisible(box,step=.045,detail=null){
     if(!mirFrustum.intersectsBox(box))return false;
+    if(!detail)return aboveTerrain(box,step);
+    if(detail.epoch!==terrainEpoch){
+      detail.above=aboveTerrain(box,step);
+      detail.epoch=terrainEpoch;
+    }
+    return detail.above;
+  }
+  function aboveTerrain(box,step){
     const p=camera.position,a=box.min,b=box.max;
     const cx=(a.x+b.x)*.5-p.x, cz=(a.z+b.z)*.5-p.z;
     if(cx*cx+cz*cz<1024)return true;
@@ -11804,15 +11874,19 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     return mirrorCullVP.multiplyMatrices(mirrorCrop,vp);
   }
 
-  function reflectLake(){
-    const tier=GFX_PRESETS[settings.gfx].tier;
-    const previous=hadWater;hadWater=false;waterU.uReflect.value=0;lake.visible=!S.inBunker;
+  function prepareWater(){
+    waterU.uReflect.value=0;lake.visible=!S.inBunker;
     if(S.inBunker)return false;
     const submerged=S.underwater||camera.position.y<.12;
     mirFrustum.setFromProjectionMatrix(mirrorMat.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     lake.visible=selectWaterTiles(submerged);
     if(!lake.visible||submerged||settings.reflectionStrength===0)return false;
-    hadWater=true;
+    return true;
+  }
+  function reflectLake(water){
+    const previous=hadWater;hadWater=water;
+    if(!water)return false;
+    const tier=GFX_PRESETS[settings.gfx].tier;
     const width=tier===3?(coarse?512:1024):tier===2?(coarse?384:640):(coarse?224:320);
     const w=settings.halfReflections?width/2:width,h=Math.ceil(w/camera.aspect);
     waterU.uReflect.value=1;
@@ -16429,26 +16503,29 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         float spread=sqrt(dFade);
         transformed.xz*=spread*(1.+.54*smoothstep(3.,18.,cd))*(1.-.68*uWinter);
         transformed.y*=mix(dFade,spread,.5)*(1.-.68*uWinter);
-        transformed.xz+=localBreeze(position.x*2.+aBladeY)*aBladeY*aBladeY*dFade*${breeze.grass.toFixed(5)};
-        float _gInv=1.0/max(0.04,dot(instanceMatrix[0].xz,instanceMatrix[0].xz));
-        vec2 _sp=instW.xz-uPlayerPos.xz;
-        float _spl=length(_sp);
-        if(_spl<1.65&&_spl>0.01){
-          float _bp=(1.0-_spl/1.65); _bp=_bp*_bp*aBladeY*aBladeY*dFade;
-          vec2 _gw=(_sp/_spl)*(_bp*0.44);
-          transformed.x+=dot(_gw,instanceMatrix[0].xz)*_gInv;
-          transformed.z+=dot(_gw,instanceMatrix[2].xz)*_gInv;
-          transformed.y-=_bp*0.14;
-        }
-        if(uPetPos.w>0.5){
-          vec2 _sw=instW.xz-uPetPos.xz;
-          float _swl=length(_sw);
-          if(_swl<1.25&&_swl>0.01){
-            float _bw=(1.0-_swl/1.25); _bw=_bw*_bw*aBladeY*aBladeY*dFade;
-            vec2 _gww=(_sw/_swl)*(_bw*0.32);
-            transformed.x+=dot(_gww,instanceMatrix[0].xz)*_gInv;
-            transformed.z+=dot(_gww,instanceMatrix[2].xz)*_gInv;
-            transformed.y-=_bw*0.10;
+        // Roots have zero displacement from wind, player and pet.
+        if(aBladeY>0. && dFade>0.){
+          transformed.xz+=localBreeze(position.x*2.+aBladeY)*aBladeY*aBladeY*dFade*${breeze.grass.toFixed(5)};
+          float _gInv=1.0/max(0.04,dot(instanceMatrix[0].xz,instanceMatrix[0].xz));
+          vec2 _sp=instW.xz-uPlayerPos.xz;
+          float _spl=cd;
+          if(_spl<1.65&&_spl>0.01){
+            float _bp=(1.0-_spl/1.65); _bp=_bp*_bp*aBladeY*aBladeY*dFade;
+            vec2 _gw=(_sp/_spl)*(_bp*0.44);
+            transformed.x+=dot(_gw,instanceMatrix[0].xz)*_gInv;
+            transformed.z+=dot(_gw,instanceMatrix[2].xz)*_gInv;
+            transformed.y-=_bp*0.14;
+          }
+          if(uPetPos.w>0.5){
+            vec2 _sw=instW.xz-uPetPos.xz;
+            float _swl=length(_sw);
+            if(_swl<1.25&&_swl>0.01){
+              float _bw=(1.0-_swl/1.25); _bw=_bw*_bw*aBladeY*aBladeY*dFade;
+              vec2 _gww=(_sw/_swl)*(_bw*0.32);
+              transformed.x+=dot(_gww,instanceMatrix[0].xz)*_gInv;
+              transformed.z+=dot(_gww,instanceMatrix[2].xz)*_gInv;
+              transformed.y-=_bw*0.10;
+            }
           }
         }
         #endif`);
@@ -16617,7 +16694,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             vField=vec2(rise*tail*(1.-uWinter*.92),meadowSeed);
             transformed+=position.x*meadowAxis.xyz;
             transformed.y+=height*(1.-.62*uWinter);
-            transformed.xz+=breezeAt(meadowRoot.xz,1.)*height*${breeze.meadow.toFixed(5)};
+            if(height>0.)transformed.xz+=breezeAt(meadowRoot.xz,1.)*height*${breeze.meadow.toFixed(5)};
           }
         `);
         sh.fragmentShader='varying vec2 vField;\n'+sh.fragmentShader
@@ -16639,7 +16716,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       let lastX=1e6,lastZ=1e6,n=0,dirty=true,revision=-1;
       const eye=new THREE.Vector3(),look=new THREE.Quaternion();
       let fov=0,aspect=0,anchorX=0,anchorZ=0;
-      packMeadow=(changed,px,pz)=>{
+      packMeadow=(changed,px,pz,mirrorChanged)=>{
+        if(mirrorChanged)dirty=true;
         field.visible=!S.inBunker;
         if(revision!==floorRevision){revision=floorRevision;dirty=true;}
         if(!field.visible||(!dirty&&!changed))return;
@@ -16658,6 +16736,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           const x=r[i],y=r[i+1],z=r[i+2];
           const d2=(x-px)**2+(z-pz)**2;
           if(d2>limit||d2<16)continue;
+          // Same fade endpoints as the field shader. The last packing anchor
+          // can lag by <1m plus sqrt(.35)m between camera checks. Keep 2m.
+          const seed=a[i+3],outer=far.value*(.83+.17*seed)+2,inner=4+4*seed;
+          if(d2>outer*outer||d2<inner*inner)continue;
           if(!tuftVisible(x,y,z,pad)||floorAt(x,z,.28))continue;
           packedRoots.setXYZW(count,x,y,z,r[i+3]);
           packedAxes.setXYZW(count,a[i],a[i+1],a[i+2],a[i+3]);
@@ -16747,7 +16829,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     // Test the main and vertically reflected tuft together. Share x/z work,
     // but track both views independently so the accepted set stays the same.
     function tuftVisible(x,y,z,r){
-      let main=true,mirror=true;
+      let main=true,mirror=includeMirror;
       for(let i=0;i<6;i++){
         const plane=grassFrustum.planes[i],n=plane.normal;
         const d=n.x*x+n.z*z+plane.constant+r,dy=n.y*y;
@@ -16783,8 +16865,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           const b=i*16,x=m[b+12],y=m[b+13],z=m[b+14];
           const d2=(x-px)**2+(z-pz)**2;
           if((!m[b]&&!m[b+1]&&!m[b+2])||d2>maxD*maxD)continue;
-          if(!tuftVisible(x,y,z,detail?3.4+.026*Math.sqrt(d2):3.2)||floorAt(x,z,.22))continue;
-          if(withCover&&d2<radius2&&density>0)packCover(i,d2,radius2,density);
+          // Keep the original selection order for capped gravel and herb pools.
+          const cover=withCover&&d2<radius2&&density>0&&Math.abs(coverSeed[i])<=density;
+          const visible=tuftVisible(x,y,z,detail?3.4+.026*Math.sqrt(d2):3.2);
+          if(!visible&&(!cover||includeMirror||!tuftVisible(x,-y,z,3.2)))continue;
+          if(floorAt(x,z,.22))continue;
+          if(cover)packCover(i,d2,radius2,density);
+          if(!visible)continue;
           if(ids[n]===i+1){ n++;continue; }
           ids[n]=i+1;
           if(first>n)first=n;
@@ -16806,17 +16893,20 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const extraBatches=[];
     addGroundBatch=mesh=>extraBatches.push(grassBatch(mesh,true));
     let packedRevision=-1,packedQuality=null;
-    cullGround=()=>{
+    let includeMirror=true;
+    cullGround=water=>{
       if(S.inBunker){packedQuality=null;gravel.visible=herbs.visible=false;packMeadow(false,0,0);return;}
       const p=camera.position,rot=camera.quaternion,px=grassU.uPlayerPos.value.x,pz=grassU.uPlayerPos.value.z;
-      const changed=packedQuality!==settings.gfx||packedRevision!==floorRevision||prevFov!==camera.fov||prevAspect!==camera.aspect||p.distanceToSquared(lastPos)>.09||Math.abs(rot.dot(lastRot))<.99994||(px-prevX)**2+(pz-prevZ)**2>.35;
+      const mirrorChanged=includeMirror!==water;
+      includeMirror=water;
+      const changed=mirrorChanged||packedQuality!==settings.gfx||packedRevision!==floorRevision||prevFov!==camera.fov||prevAspect!==camera.aspect||p.distanceToSquared(lastPos)>.09||Math.abs(rot.dot(lastRot))<.99994||(px-prevX)**2+(pz-prevZ)**2>.35;
       if(changed){
         packedRevision=floorRevision;
         packedQuality=settings.gfx;
         lastPos.copy(p);lastRot.copy(rot);prevFov=camera.fov;prevAspect=camera.aspect;prevX=px;prevZ=pz;
         grassFrustum.setFromProjectionMatrix(cullMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
       }
-      packMeadow(changed,px,pz);
+      packMeadow(changed,px,pz,mirrorChanged);
       packBlades(changed,px,pz);packClumps(changed,px,pz);
       for(const pack of extraBatches)pack(changed,px,pz);
     };
@@ -35064,7 +35154,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 3.7</small>`;
+      <small class="menu-version">Version: Beta 3.8</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
@@ -36009,11 +36099,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     get casActive(){ return !!finalPass; },
     get deviceTier(){ return deviceTier; },
     get isFlagshipMobile(){ return isFlagshipMobile; },
+    get performanceStats(){return {...frameStats};},
     get drsScale(){ return +_drsScale.toFixed(2); },
     get fps(){ return Math.round(1000/Math.max(1,_emaMs)); },
     get nb3Assets(){ return ["pine_bough","fern_frond","cloud_sky","water_caustics","smoke_puff","roof_shingle","dark_timber","grass","bark","rock","mud","foliage","grass_tuft","fire_flame","embers","cabin_planks","bunker_concrete","shelter_thatch"].filter(k=>!!PBR_CACHE[k]); },
     setDepthOfField,
-    setShowFps(v){ settings.showFps=!!v; saveSettings(); const ph=$("perfHud"); if(ph){ ph.style.display=settings.showFps?"block":"none"; if(settings.showFps){ const _fps=Math.round(1000/Math.max(1,_emaMs)); const _cls=_fps>=55?"ph-ok":(_fps>=36?"ph-warn":"ph-hot"); ph.innerHTML=`<span class="${_cls}">${_fps} FPS</span> · ${_emaMs.toFixed(1)}ms · DRS ${Math.round(_drsScale*100)}% · ${deviceTier}`; } } },
+    setShowFps(v){ settings.showFps=!!v; saveSettings(); const ph=$("perfHud"); if(ph){ ph.style.display=settings.showFps?"block":"none"; if(settings.showFps){ const _fps=Math.round(1000/Math.max(1,_emaMs)); const _cls=_fps>=55?"ph-ok":(_fps>=36?"ph-warn":"ph-hot"); ph.innerHTML=`<span class="${_cls}">${_fps} FPS</span> · ${_emaMs.toFixed(1)}ms · DRS ${Math.round(_drsScale*100)}% · ${deviceTier}<br>JS ${(frameStats.updateMs+frameStats.renderMs).toFixed(1)}ms${frameStats.gpuMs===null?"":" · GPU "+frameStats.gpuMs.toFixed(1)+"ms"}`; } } },
     setAutoDrs(v){ settings.autoDrs=!!v; if(!settings.autoDrs) _drsScale=1.0; saveSettings(); applyGraphicsPreset(); },
     get dpr(){ return renderer.getPixelRatio(); },
     get rtSize(){ const d=renderer.getPixelRatio(); return [Math.floor(innerWidth*d), Math.floor(innerHeight*d)]; },
@@ -36119,6 +36210,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       filmFrame(delta);requestAnimationFrame(frame);return;
     }
     if(!running||paused){pollGamepad(Math.min(.05,(now-last)*.001));last=now;requestAnimationFrame(frame);return}
+    const cpuStart=settings.showFps?performance.now():0;
     const frameDeltaMs=Math.max(1, now-last);
     const rawDt=Math.min(.05, frameDeltaMs/1000); last=now;
     updateFrameTiming(frameDeltaMs);
@@ -36128,7 +36220,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         _perfHudT=0;
         const _fps=Math.round(1000/Math.max(1,_emaMs));
         const _cls=_fps>=55?"ph-ok":(_fps>=36?"ph-warn":"ph-hot");
-        _perfHudEl.innerHTML=`<span class="${_cls}">${_fps} FPS</span> · ${_emaMs.toFixed(1)}ms · DRS ${Math.round(_drsScale*100)}% · ${deviceTier}`;
+        _perfHudEl.innerHTML=`<span class="${_cls}">${_fps} FPS</span> · ${_emaMs.toFixed(1)}ms · DRS ${Math.round(_drsScale*100)}% · ${deviceTier}<br>JS ${(frameStats.updateMs+frameStats.renderMs).toFixed(1)}ms${frameStats.gpuMs===null?"":" · GPU "+frameStats.gpuMs.toFixed(1)+"ms"}`;
       }
     }
     pollGamepad(rawDt);
@@ -36155,7 +36247,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const _shL=sun.castShadow?sun:(moon.castShadow?moon:null);
       if(_shL && _shL.intensity>0.03) renderer.shadowMap.needsUpdate=true;
     }
-    renderFrame();
+    if(settings.showFps){
+      const start=performance.now(),gl=renderer.getContext(),timing=beginGpuSample(gl);
+      try{renderFrame();}finally{if(timing)gl.endQuery(timerExt.TIME_ELAPSED_EXT);}
+      frameStats.updateMs+=(start-cpuStart-frameStats.updateMs)*.12;
+      frameStats.renderMs+=(performance.now()-start-frameStats.renderMs)*.12;
+    }else renderFrame();
     if(returning)revealGame();
     requestAnimationFrame(frame);
   }
