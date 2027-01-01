@@ -1603,7 +1603,7 @@ body.sf-exiting canvas,body.sf-exiting #hud,body.sf-exiting #grade,body.sf-exiti
     <div style="display:flex;gap:8px"><button type="button" id="clearPinBtn" style="padding:6px 10px;font-size:11px">Clear Pin</button><button type="button" id="closeFullMap" class="p-close" aria-label="Close">×</button></div>
   </div>
   <canvas id="fullMapCanvas" width="960" height="960"></canvas>
-  <div class="fmap-foot"><span>▲ You</span><span>⌂ Shelter</span><span>● Fire</span><span>◆ Pin</span><span id="fmapTowerLeg" style="display:none">◆ Tower</span><span id="fmapCitadelLeg" style="display:none;color:#ff7b6b">♜ Citadel</span><span id="fmapCabinLeg" style="display:none;color:#68d8b0">⌂ Cabin</span><span id="fmapBunkerLeg" style="display:none;color:#7ad0ff">■ Bunker</span><span id="fmapWaterfallLeg" style="display:none;color:#5ce0ff">≈ Spring</span><span id="fmapRuinsLeg" style="display:none;color:#d6c7a4">∏ Ruins</span><span id="fmapCampLeg" style="display:none;color:#e8a26a">△ Camp</span></div>
+  <div class="fmap-foot"><span>▲ You</span><span>⌂ Shelter</span><span>● Fire</span><span style="color:#ff7045">● Enemy</span><span style="color:#ffd24a">■ Crate</span><span>◆ Pin</span><span id="fmapTowerLeg" style="display:none">◆ Tower</span><span id="fmapCitadelLeg" style="display:none;color:#ff7b6b">♜ Citadel</span><span id="fmapCabinLeg" style="display:none;color:#68d8b0">⌂ Cabin</span><span id="fmapBunkerLeg" style="display:none;color:#7ad0ff">■ Bunker</span><span id="fmapWaterfallLeg" style="display:none;color:#5ce0ff">≈ Spring</span><span id="fmapRuinsLeg" style="display:none;color:#d6c7a4">∏ Ruins</span><span id="fmapCampLeg" style="display:none;color:#e8a26a">△ Camp</span></div>
 </div></div>
 <div id="touchControls" aria-label="Virtual Xbox Controller">
   <div class="vp-cluster vp-left">
@@ -11901,6 +11901,21 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   const boxColliders=[];
   const bunkerSolids=[];
+  // Clip the follow camera against the same oriented boxes as player movement.
+  function bunkerCamera(x,z){
+    const dx=x-S.px,dz=z-S.pz;
+    let limit=1;
+    for(const b of bunkerSolids){
+      const u=S.px-b.x,v=S.pz-b.z;
+      const ox=u*b.cos-v*b.sin,oz=u*b.sin+v*b.cos;
+      const vx=dx*b.cos-dz*b.sin||1e-8,vz=dx*b.sin+dz*b.cos||1e-8;
+      const x0=(-b.hx-.16-ox)/vx,x1=(b.hx+.16-ox)/vx;
+      const z0=(-b.hz-.16-oz)/vz,z1=(b.hz+.16-oz)/vz;
+      const enter=Math.max(Math.min(x0,x1),Math.min(z0,z1));
+      if(enter>=0&&enter<limit&&enter<=Math.min(Math.max(x0,x1),Math.max(z0,z1)))limit=enter;
+    }
+    return [S.px+dx*limit,S.pz+dz*limit];
+  }
   function bunkerObstacle(x,z,rot,hx,hz){
     const b={x,z,hx,hz,cx:0,cz:0,cos:Math.cos(rot),sin:Math.sin(rot)};
     bunkerSolids.push(b);
@@ -12137,7 +12152,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function resolveWorldCol(nx,nz,rad=.42){
     const maxR=RADIUS-5, m=Math.hypot(nx,nz);
-    if(m>maxR){nx=nx/m*maxR;nz=nz/m*maxR;}
+    if(!S.inBunker&&m>maxR){nx=nx/m*maxR;nz=nz/m*maxR;}
     if(devFly)return {x:nx,z:nz};
     // Split long steps before testing contact so a dodge cannot cross a thin wall.
     const dx=nx-S.px,dz=nz-S.pz,n=Math.max(1,Math.ceil(Math.hypot(dx,dz)/rad));
@@ -12233,7 +12248,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
       }
       if(inside){
-        x=clamp(x,BUNKER.x-4.95,BUNKER.x+4.95);
+        x=clamp(x,BUNKER.x-4.95,BUNKER.x+23.84);
         z=clamp(z,BUNKER.z-3.95,BUNKER.z+3.95);
       }
       if(x===prevX&&z===prevZ)break;
@@ -13375,13 +13390,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   bunkerRoomGroup.position.set(BUNKER.x, bunkerFloorY, BUNKER.z);
   scene.add(bunkerRoomGroup);
   for(const [x,z,hx,hz] of [[-2.4,-1.8,.24,.24],[2.4,-1.8,.24,.24],[-2.4,1.8,.24,.24],[2.4,1.8,.24,.24],
-    [-4.6,-2.8,1.32,.34],[0,-3.55,.62,.42],[0,4.22,.38,.05]])bunkerObstacle(BUNKER.x+x,BUNKER.z+z,0,hx,hz);
+    [-4.6,-2.8,1.32,.34],[21.2,-3.55,.62,.42],[0,4.22,.38,.05]])bunkerObstacle(BUNKER.x+x,BUNKER.z+z,0,hx,hz);
   mesh(new THREE.BoxGeometry(11.4,.35,9.4),matBunkerConcrete,bunkerRoomGroup,false).position.set(0,-.18,0);
   mesh(new THREE.BoxGeometry(11.4,.35,9.4),matBunkerConcrete,bunkerRoomGroup,false).position.set(0,3.45,0);
   mesh(new THREE.BoxGeometry(11.4,3.6,.35),matBunkerConcrete,bunkerRoomGroup,false).position.set(0,1.65,-4.55);
   mesh(new THREE.BoxGeometry(11.4,3.6,.35),matBunkerConcrete,bunkerRoomGroup,false).position.set(0,1.65, 4.55);
   mesh(new THREE.BoxGeometry(.35,3.6,9.4),matBunkerConcrete,bunkerRoomGroup,false).position.set(-5.55,1.65,0);
-  mesh(new THREE.BoxGeometry(.35,3.6,9.4),matBunkerConcrete,bunkerRoomGroup,false).position.set( 5.55,1.65,0);
+
   /* Stâlpi interiori de beton + raft metalic */
   for(const px of [-2.4,2.4]) for(const pz of [-1.8,1.8]) mesh(new THREE.BoxGeometry(.45,3.4,.45),matBunkerConcrete,bunkerRoomGroup,false).position.set(px,1.65,pz);
   mesh(new THREE.BoxGeometry(2.6,1.8,.6),matForgeAnvil,bunkerRoomGroup,false).position.set(-4.6,.9,-2.8);
@@ -13393,12 +13408,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   mesh(new THREE.BoxGeometry(1.3,.12,1.3),M.steel,bunkerRoomGroup,false).position.set(0,3.26,4.0);
   /* Lada Militară din Buncăr (capac articulat pe marginea din spate + Lanternă Tactică + 1 Piesă Radio + muniție!) */
-  const bunkerCrateG=new THREE.Group(); bunkerCrateG.position.set(0, 0, -3.55); bunkerRoomGroup.add(bunkerCrateG);
+  const bunkerCrateG=new THREE.Group(); bunkerCrateG.position.set(21.2, 0, -3.55); bunkerRoomGroup.add(bunkerCrateG);
   chestBody(bunkerCrateG,1.18,.68,.78,M.crate,false);
   const bunkerCrateLidPivot=new THREE.Group(); bunkerCrateLidPivot.position.set(0,.68,-.39); bunkerCrateG.add(bunkerCrateLidPivot);
   mesh(new THREE.BoxGeometry(1.22,.14,.82),M.wood,bunkerCrateLidPivot,false).position.set(0,.07,.39);
   mesh(new THREE.BoxGeometry(.20,.14,.08),M.agedBrass,bunkerCrateG,false).position.set(0,.56,.40);
-  BUNKER.crateX=BUNKER.x; BUNKER.crateZ=BUNKER.z-3.55;
+  BUNKER.crateX=BUNKER.x+21.2; BUNKER.crateZ=BUNKER.z-3.55;
   BUNKER.crateObj={
     special:"bunker", title:"Military Crate — Bunker", subtitle:"Tactical Gear & Radio Part",
     lidPivot:bunkerCrateLidPivot, open:false, left:1,
@@ -13461,8 +13476,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     for(let a of [-.82,.82])bkPart(new THREE.BoxGeometry(.05,2,.06),M.iron,x*1.71+a,1,-3.78);
   }
   for(let x of [-.46,.46]){
-    bkPart(new THREE.BoxGeometry(.058,.68,.79),enamel,x,.34,-3.55);
-    bkPart(new THREE.BoxGeometry(.09,.18,.06),M.iron,x,.58,-3.14);
+    bkPart(new THREE.BoxGeometry(.058,.68,.79),enamel,21.2+x,.34,-3.55);
+    bkPart(new THREE.BoxGeometry(.09,.18,.06),M.iron,21.2+x,.58,-3.14);
   }
   for(let x of [-1.2,1.2]){
     bkPart(new THREE.BoxGeometry(.082,.009,8.6),stencil,x,.005,0);
@@ -13492,6 +13507,77 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       diffuseColor.rgb*=mix(vec3(1.),vec3(.43,.49,.4),damp);
       roughnessFactor=mix(roughnessFactor,.52,damp);`);
   };
+  // East wing. The same dimensions drive the concrete walls and player collision.
+  {
+    const block=(x,y,z,w,h,d,mat,solid=false)=>{
+      bkPart(new THREE.BoxGeometry(w,h,d),mat,x,y,z);
+      if(solid)bunkerObstacle(BUNKER.x+x,BUNKER.z+z,0,w/2,d/2);
+    };
+    const wall=(x,z,w,d)=>block(x,1.65,z,w,3.6,d,matBunkerConcrete,true);
+    const glow=new THREE.MeshBasicMaterial({color:0xffce79});
+    const green=new THREE.MeshBasicMaterial({color:0x68ffbe});
+    for(const y of [-.18,3.45])block(15,y,0,19,.35,9.4,matBunkerConcrete);
+    for(const side of [-1,1]){
+      wall(15,side*4.55,19,.35);
+      wall(5.55,side*2.85,.35,3.4);
+      wall(11.8,side*2.85,.3,3.4);
+      wall(18,side*2.85,.35,3.4);
+      // Side doors are staggered along the access corridor.
+      const door=side<0?8:15;
+      for(const [a,b] of [[5.55,door-1],[door+1,18]])wall((a+b)/2,side*1.2,b-a,.2);
+      block(door,2.82,side*1.2,2,1,.2,enamel);
+      block(door,2.44,side*1.08,1,.055,.05,glow);
+      block(11.8,.006,side*.82,12.5,.012,.07,stencil);
+      for(const x of [5.55,18]){
+        block(x,1.2,side*1.12,.45,2.4,.12,enamel);
+        for(let i=0;i<6;i++)block(x,.4+i*.26,side*1.12,.46,.09,.13,stencil);
+      }
+      bkPart(new THREE.CylinderGeometry(.085,.085,18.5,10),side<0?rust:enamel,15,3.07,side*.67).rotation.z=Math.PI/2;
+    }
+    wall(24.45,0,.35,9.4);
+    for(const x of [5.55,18]){
+      block(x,2.85,0,.4,1,2.3,enamel);
+      for(const dir of [-1,1]){
+        const plate=document.createElement('canvas');plate.width=512;plate.height=128;
+        const c=plate.getContext('2d');c.fillStyle='#162923';c.fillRect(0,0,512,128);
+        c.fillStyle='#ffe4a4';c.font='bold 82px sans-serif';c.textAlign='center';c.fillText(dir<0?'ARMORY':'EXIT',256,94);
+        const tex=new THREE.CanvasTexture(plate);tex.colorSpace=THREE.SRGBColorSpace;
+        bkPart(new THREE.PlaneGeometry(1.8,.45),new THREE.MeshBasicMaterial({map:tex}),x+dir*.21,2.76,0).rotation.y=dir*Math.PI/2;
+      }
+    }
+    for(const [x,z] of [[8,0],[15,0],[21,0],[9,-3],[15,-3],[9,3],[15,3],[21,-3]]){
+      block(x,3.2,z,1.7,.14,.42,M.iron);
+      block(x,3.11,z,1.52,.06,.22,glow);
+    }
+    // Double bunks and footlockers.
+    for(const x of [6.45,10.85,12.8,17]){
+      for(const y of [.45,1.68]){
+        block(x,y,-2.96,1,.1,2.14,M.iron,y===.45);
+        block(x,y+.13,-2.96,.96,.17,2,enamel);
+        block(x,y+.26,-3.7,.75,.11,.38,stencil);
+      }
+      for(const dx of [-.46,.46])for(const z of [-3.98,-1.94])block(x+dx,1,z,.07,2.05,.07,M.steel);
+    }
+    for(const x of [9,14,15.4])block(x,.29,-3.85,1,.58,.75,M.crate,true);
+    // Diesel generators, cooling fins and control panels.
+    for(const x of [7.35,10.1,16.7]){
+      block(x,.48,3.24,1.56,.96,1.35,enamel,true);
+      bkPart(new THREE.CylinderGeometry(.42,.42,1.42,16),rust,x,1.18,3.24).rotation.z=Math.PI/2;
+      for(let i=0;i<9;i++)block(x-.56+i*.14,.56,2.55,.055,.58,.06,M.iron);
+      block(x,1.89,4.17,1.52,.84,.26,M.iron);
+      for(let i=0;i<5;i++)block(x-.48+i*.24,2,4,.13,.09,.08,i===3?glow:green);
+    }
+    for(const x of [12.6,13.6,14.6,15.6,19,20,21,22,23]){
+      block(x,1.13,3.86,.96,2.26,.8,enamel,true);
+      block(x+.31,1.14,3.44,.06,.22,.06,M.steel);
+      for(let j=0;j<4;j++)block(x,1.8+j*.075,3.44,.56,.035,.04,M.iron);
+    }
+    for(const x of [19.2,23.25]){
+      for(let j=0;j<3;j++)block(x,.36+j*.72,-3.47,1.22,.7,1.22,M.crate,j===0);
+      block(x,1.08,-2.84,.12,2.16,.05,stencil);
+    }
+    block(21.2,1.55,-4.31,2.5,.08,.08,green);
+  }
   fitStructureUV(bunkerRoomGroup);
   mergeStaticGroupByMaterial(bunkerRoomGroup, new Set([bunkerCrateLidPivot]));
 
@@ -14450,8 +14536,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     { id:"note2", title:"2. Operator's Log — Radio Tower",
       pos:()=>({ x:TOWER.x+0.7, z:TOWER.z-0.6, y:deckY+.21 }),
       text:"Night 2 brings the Blood Moon. The savages lose all fear and raid camps. Build palisades and defensive spikes around your shelter before sunset!" },
-    { id:"note3", title:"3. Ranger's Notes — The Cabin",
-      pos:()=>{ const p=cabinWorld(0,4.2); return { x:p.x, z:p.z, y:cabinY+0.32 }; },
+    { id:"note3", title:"3. Hunter’s Note — Tree Lookout",
+      pos:()=>{ const p=cabinWorld(.55,-1.75); return { x:p.x, z:p.z, y:cabinY+1.26 }; },
       text:`My steel axe is locked inside the cabin chest. I hid the tactical flashlight in the underground bunker — look for the concrete cellar hatch to the ${_bkDirTxt} (~${_bkDistM} m from the cabin), a few dozen meters from Lake ${BUNKER.lakeIdx}. Bring a TORCH — it is pitch black down there!` },
     { id:"note4", title:"4. Bunker Dossier — The Chieftain's Weakness",
       pos:()=>({ x:BUNKER.x+1.55, z:BUNKER.z-3.1, y:bunkerFloorY+0.16 }),
@@ -16592,8 +16678,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const dx=to.x-from.x,dz=to.z-from.z;
     return Math.round(Math.hypot(dx,dz))+" m at "+((Math.round(Math.atan2(dx,-dz)*180/Math.PI)+360)%360)+"°";
   }
-  LORE_DEFS.find(n=>n.id==="note1").text+=" The flight officer lost his 9mm case over a lake, "+bearingHint(SPAWN,LAKE)+" from camp. Dive under the orange buoy.";
-  LORE_DEFS.find(n=>n.id==="note3").text+=" Our scout left a scoped rifle in his treehouse, "+bearingHint(CABIN,treeHouse)+" from here. Look for yellow stripes on a ladder.";
+  LORE_DEFS.find(n=>n.id==="note1").text+=" The flight officer lost his 9mm case and the bunker key over a lake, "+bearingHint(SPAWN,LAKE)+" from camp. Dive under the orange buoy.";
+  LORE_DEFS.find(n=>n.id==="note3").text+=" I left my sniper rifle in the observation post up in the trees, "+bearingHint(CABIN,treeHouse)+" from here. Look for yellow stripes on a ladder.";
   LORE_DEFS.find(n=>n.id==="note4").text+=" Shotguns were transferred to Depot 07, "+bearingHint(BUNKER,outpost)+" from the bunker. Follow the northern ridge to the fenced tunnel. Two raiders patrol the gate.";
   /* ---- Finalize GPU InstancedMesh Pools for ALL repeated world resources ---- */
   function _mergeSimpleCluster(parts){
@@ -20353,6 +20439,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const next=arrowTypes[(cur+k)%arrowTypes.length],count=S.inv[arrowKeys[next]];
       if(count>0){
         S.arrowType=next;
+        if(current!==next&&S.equip==="bow")learned("arrows");
         say(`Bow ammo: ${arrowNames[next]} arrows (${count})`,1800);
         syncHotbar();
         return;
@@ -20559,7 +20646,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(boxes.some(b=>b.inv?.radio>0))return `Retrieve stored radio parts from your camp (${have}/3)`;
     const wildHasRadio=pointCrates.some(r=>r!==CITADEL.altarCrate&&!r.isCitadelAltar&&(r.part||(r.loot?.radio||0)>0));
     const bunkerStep=()=>{
-      if(!S.bunkerUnlocked&&!S.bunkerKeyLooted) return `Defeat the Bunker Guardian for the Bunker Key (${have}/3 parts)`;
+      if(!S.bunkerUnlocked&&!S.bunkerKeyLooted) return `Dive under the orange buoy for the pistol case and bunker key (${have}/3 parts)`;
       if(!S.bunkerUnlocked) return `Unlock the Underground Bunker hatch (${have}/3 parts)`;
       if(!S.flashlight&&!(S.inv.torch>0)&&S.torchT<=0) return `Craft a Torch and search the Bunker crate (${have}/3 parts)`;
       return `Loot the Underground Bunker crate for a radio part (${have}/3)`;
@@ -20935,7 +21022,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(!S.cabinFound&&(known(CABIN.x,CABIN.z)||dist(wx,wz,CABIN.x,CABIN.z)<68)){
       S.cabinFound=true;
-      say("You discovered the Ranger's Cabin! Check inside and the note on the porch.",4800);
+      say("You discovered the Ranger's Cabin! Read the hunter’s note on the table inside.",4800);
       if(typeof checkChallenges==="function") checkChallenges();
     }
     if(!S.bunkerFound&&(known(BUNKER.x,BUNKER.z)||dist(wx,wz,BUNKER.x,BUNKER.z)<52)){
@@ -21068,6 +21155,73 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(!fullMapOpen){drawMap();lockPointer();}
   }
+  const weaponSites=[[lakeCase,"note1","Pistol · Key"],[highCase,"note3","Tree lookout · Sniper"],[depotCase,"note4","Depot · Shotgun"]];
+  function siteKnown(r,note){
+    return r.opened||!r.left||S.notesFound?.includes(note)||knownPoint(r);
+  }
+  function drawMapObjects(ctx,sc,rev,scale=1,full=false){
+    ctx.save();
+    if(full)ctx.translate((S.px+RADIUS)*sc,(S.pz+RADIUS)*sc);
+    ctx.scale(scale,scale);
+    sc/=scale;
+    function mark(x,y,r,color){
+      ctx.fillStyle=color;ctx.beginPath();ctx.arc(x,y,r,0,7);ctx.fill();
+      if(full){ctx.strokeStyle="#101912";ctx.lineWidth=.7;ctx.stroke();}
+    }
+    for(const s of [...shelters,...houses.filter(f=>f.roof)]){ ctx.save(); ctx.translate((s.x-S.px)*sc,(s.z-S.pz)*sc); ctx.rotate(full?0:-S.yaw); drawHouseIcon(ctx,0,0,4.8); ctx.restore(); }
+    for(const f of fires){ if(isCitadelFire(f)) continue; mark((f.x-S.px)*sc,(f.z-S.pz)*sc,3.2,f.life>0?"#ff8a2a":"#5a4a3a"); }
+    for(const t of traps){ ctx.fillStyle=trapMapColor(t); ctx.fillRect((t.x-S.px)*sc-2,(t.z-S.pz)*sc-2,4,4); }
+    for(const r of racks){ ctx.fillStyle="#b06a4a"; ctx.fillRect((r.x-S.px)*sc-2,(r.z-S.pz)*sc-2,4,4); }
+    for(const b of boxes){ ctx.fillStyle=b.isDev?"#ffd866":"#a08050"; ctx.fillRect((b.x-S.px)*sc-2.5,(b.z-S.pz)*sc-2.5,5,5); }
+    for(const k of collectors){ ctx.fillStyle="#5ab0e0"; ctx.fillRect((k.x-S.px)*sc-2,(k.z-S.pz)*sc-2,4,4); }
+    for(const r of pointCrates){
+      if(r.gun||!rev&&!knownPoint(r))continue;
+      ctx.fillStyle=r.left>0?"#ffd24a":"#958971"; ctx.fillRect((r.x-S.px)*sc-2.5,(r.z-S.pz)*sc-2.5,5,5);
+    }
+    for(const t of totems){ if(t.left<=0) mark((t.x-S.px)*sc,(t.z-S.pz)*sc,2.6,"#7a6aa0");
+      else if(rev||knownPoint(t)) mark((t.x-S.px)*sc,(t.z-S.pz)*sc,3,"#3fe0c0"); }
+    const sniff=coltSniffT>0, sniffR=115;
+    for(const a of animals){
+      if(!a.alive) continue; const ax=a.group.position.x, az=a.group.position.z, d=dist(ax,az,S.px,S.pz);
+      const sd=sniff&&d<sniffR;
+      if(a.tame) mark((ax-S.px)*sc,(az-S.pz)*sc,3,"#5ad0ff");
+      else if(a.kind==="wolf"&&(rev||sd||d<30)) mark((ax-S.px)*sc,(az-S.pz)*sc,sd?3.0:2.6,"#e0463c");
+      else if(a.kind==="bear"&&(rev||sd||d<40)) mark((ax-S.px)*sc,(az-S.pz)*sc,4.2,"#b0442a");
+      else if(a.kind==="boar"&&(rev||sd||d<25)) mark((ax-S.px)*sc,(az-S.pz)*sc,sd?2.9:2.6,a.rage>0?"#ff8a3a":"#a0703a");
+      else if(a.kind==="deer"&&(rev||sd)) mark((ax-S.px)*sc,(az-S.pz)*sc,sd?2.6:2.2,"#d0b080");
+      else if(a.kind==="goat"&&(rev||sd)) mark((ax-S.px)*sc,(az-S.pz)*sc,sd?2.4:2.0,"#e6dac6");
+      else if(a.kind==="rabbit"&&(rev||sd)) mark((ax-S.px)*sc,(az-S.pz)*sc,sd?2.0:1.6,"#c8b4a0");
+    }
+    for(const s of savages){
+      if(!s.alive) continue;
+      if(S.blood&&s.bloodRaider){ mark((s.x-S.px)*sc,(s.z-S.pz)*sc,3.8,"#ff2424"); continue; }
+      if(rev||(sniff&&dist(s.x,s.z,S.px,S.pz)<sniffR)||dist(s.x,s.z,S.px,S.pz)<40) mark((s.x-S.px)*sc,(s.z-S.pz)*sc,sniff?3.4:3,"#ff5a2a");
+    }
+    if(heli.visible) mark((heli.position.x-S.px)*sc,(heli.position.z-S.pz)*sc,4.5,"#7fe08a");
+    {
+      for(const ln of lorePickups){
+        if(!rev&&!knownPoint(ln))continue;
+        mark((ln.x-S.px)*sc,(ln.z-S.pz)*sc,3.2,ln.g.visible?"#ffe47a":"#918467");
+      }
+    }
+    if(S.armoryFound||rev){
+      ctx.fillStyle=crateHasLoot(BUNKER.crateObj)?"#ffd24a":"#958971";
+      ctx.fillRect((BUNKER.crateX-S.px)*sc-2.5,(BUNKER.crateZ-S.pz)*sc-2.5,5,5);
+    }
+    for(const [r,note] of weaponSites){
+      if(!rev&&!siteKnown(r,note))continue;
+      let x=(r.x-S.px)*sc,z=(r.z-S.pz)*sc;
+      if(!full){
+        const edge=Math.max(1,Math.hypot(x,z)/67);
+        x/=edge;z/=edge;
+      }
+      mark(x,z,5,"#101912");
+      ctx.fillStyle=r.left?"#ffce57":"#958971";
+      ctx.fillRect(x-3.5,z-2.5,7,5);
+      ctx.fillStyle="#30251b";ctx.fillRect(x-3.5,z-.8,7,1);ctx.fillRect(x-.75,z-.8,1.5,2);
+    }
+    ctx.restore();
+  }
   function drawFullMap(){
     ensureFogGrid();
     const W=fullMapCanvas.width, sc=W/(RADIUS*2), ic=W/520;
@@ -21081,33 +21235,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const p=W*g/4;
       fctx.beginPath(); fctx.moveTo(p,0); fctx.lineTo(p,W); fctx.moveTo(0,p); fctx.lineTo(W,p); fctx.stroke();
     }
-    for(const s of [...shelters,...houses.filter(f=>f.roof)]) drawHouseIcon(fctx,toX(s.x),toY(s.z),7.5*ic);
-    for(const f of fires){
-      if(isCitadelFire(f)) continue;
-      fctx.fillStyle=f.life>0?"#ff8a2a":"#6a5a4a";
-      fctx.beginPath(); fctx.arc(toX(f.x),toY(f.z),4.8*ic,0,Math.PI*2); fctx.fill();
-      fctx.strokeStyle="rgba(0,0,0,0.65)"; fctx.lineWidth=1.2*ic; fctx.stroke();
-    }
-    for(const b of boxes){ fctx.fillStyle=b.isDev?"#ffd866":"#b59258"; fctx.fillRect(toX(b.x)-3.5*ic,toY(b.z)-3.5*ic,7*ic,7*ic); }
-    for(const r of racks){ fctx.fillStyle="#c07050"; fctx.fillRect(toX(r.x)-3*ic,toY(r.z)-3*ic,6*ic,6*ic); }
-    for(const k of collectors){ fctx.fillStyle="#5ab0e0"; fctx.fillRect(toX(k.x)-3*ic,toY(k.z)-3*ic,6*ic,6*ic); }
-    for(const t of traps){fctx.fillStyle=trapMapColor(t);fctx.fillRect(toX(t.x)-3*ic,toY(t.z)-3*ic,6*ic,6*ic);}
-    for(const r of pointCrates){
-      if(!_revAll&&!knownPoint(r))continue;
-      fctx.fillStyle=r.left>0?"#ffd24a":"#958971"; fctx.fillRect(toX(r.x)-3.2*ic,toY(r.z)-3.2*ic,6.4*ic,6.4*ic);
-    }
-    {
-      for(const t of totems){
-        if(!_revAll&&t.left>0&&!knownPoint(t))continue;
-        fctx.fillStyle=t.left>0?"#3fe0c0":"#7a6aa0"; fctx.strokeStyle="#081a18"; fctx.lineWidth=1.2*ic;
-        fctx.beginPath(); fctx.arc(toX(t.x),toY(t.z),4.2*ic,0,Math.PI*2); fctx.fill(); fctx.stroke();
-      }
-      for(const ln of lorePickups){
-        if(!_revAll&&!knownPoint(ln))continue;
-        fctx.fillStyle=ln.g.visible?"#ffe47a":"#918467"; fctx.strokeStyle="#2a1d06"; fctx.lineWidth=1.2*ic;
-        fctx.beginPath(); fctx.arc(toX(ln.x),toY(ln.z),3.8*ic,0,Math.PI*2); fctx.fill(); fctx.stroke();
-      }
-    }
+    drawMapObjects(fctx,sc,_revAll,1.25*ic,true);
     if(S.towerFound||S.heliDown||_revAll){
       const tx=toX(TOWER.x), ty=toY(TOWER.z);
       fctx.fillStyle="#f2d36b"; fctx.strokeStyle="#1a1408"; fctx.lineWidth=1.8*ic;
@@ -21143,7 +21271,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     fctx.fillStyle="#fff"; fctx.strokeStyle="#0a1014"; fctx.lineWidth=1.8*ic;
     fctx.beginPath(); fctx.moveTo(0,-9.5*ic); fctx.lineTo(7*ic,8*ic); fctx.lineTo(0,3.5*ic); fctx.lineTo(-7*ic,8*ic); fctx.closePath(); fctx.fill(); fctx.stroke();
     fctx.restore();
-    for(const [poi,found,title] of [[TOWER,S.towerFound||S.heliDown,'Watchtower'],[CITADEL,S.citadelFound,'Citadel'],[CABIN,S.cabinFound,'Cabin'],[BUNKER,S.bunkerFound,'Bunker'],[WATERFALL,S.waterfallFound,'Spring'],[RUINS,S.ruinsFound,'Old Ruins'],[OLD_CAMP,S.campFound,'Old Camp']]){
+    for(const [poi,found,title] of [...weaponSites.map(([r,n,title])=>[r,siteKnown(r,n),title]),[TOWER,S.towerFound||S.heliDown,'Watchtower'],[CITADEL,S.citadelFound,'Citadel'],[CABIN,S.cabinFound,'Cabin'],[BUNKER,S.bunkerFound,'Bunker'],[WATERFALL,S.waterfallFound,'Spring'],[RUINS,S.ruinsFound,'Old Ruins'],[OLD_CAMP,S.campFound,'Old Camp']]){
       if(!found&&!_revAll)continue;
       const x=toX(poi.x),y=toY(poi.z);
       fctx.save();fctx.font='600 '+Math.round(12*ic)+'px system-ui';fctx.textAlign='center';
@@ -21175,6 +21303,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function drawMap(){
     const rev=S.reveal>0||devRevealMap;
     revealFogAt(S.px,S.pz,92);
+    if(S.inBunker&&dist(S.px,S.pz,BUNKER.crateX,BUNKER.crateZ)<6)S.armoryFound=true;
     drawBearing();
     const _hdScale=mm.width/160;
     const W=160, c=W/2, R=c-4, range=rev?360:138, sc=R/range;
@@ -21189,42 +21318,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const mapOx=(-RADIUS-S.px)*sc, mapOy=(-RADIUS-S.pz)*sc;
     mctx.drawImage(ensureHDMapTex(), mapOx, mapOy, mapPxW, mapPxW);
     if(!rev) mctx.drawImage(_fogMaskCv, mapOx, mapOy, mapPxW, mapPxW);
-    for(const s of [...shelters,...houses.filter(f=>f.roof)]){ mctx.save(); mctx.translate((s.x-S.px)*sc,(s.z-S.pz)*sc); mctx.rotate(-S.yaw); drawHouseIcon(mctx,0,0,4.8); mctx.restore(); }
-    for(const f of fires){ if(isCitadelFire(f)) continue; dot((f.x-S.px)*sc,(f.z-S.pz)*sc,3.2,f.life>0?"#ff8a2a":"#5a4a3a"); }
-    for(const t of traps){ mctx.fillStyle=trapMapColor(t); mctx.fillRect((t.x-S.px)*sc-2,(t.z-S.pz)*sc-2,4,4); }
-    for(const r of racks){ mctx.fillStyle="#b06a4a"; mctx.fillRect((r.x-S.px)*sc-2,(r.z-S.pz)*sc-2,4,4); }
-    for(const b of boxes){ mctx.fillStyle=b.isDev?"#ffd866":"#a08050"; mctx.fillRect((b.x-S.px)*sc-2.5,(b.z-S.pz)*sc-2.5,5,5); }
-    for(const k of collectors){ mctx.fillStyle="#5ab0e0"; mctx.fillRect((k.x-S.px)*sc-2,(k.z-S.pz)*sc-2,4,4); }
-    for(const r of pointCrates){
-      if(!rev&&!knownPoint(r))continue;
-      mctx.fillStyle=r.left>0?"#ffd24a":"#958971"; mctx.fillRect((r.x-S.px)*sc-2.5,(r.z-S.pz)*sc-2.5,5,5);
-    }
-    for(const t of totems){ if(t.left<=0) dot((t.x-S.px)*sc,(t.z-S.pz)*sc,2.6,"#7a6aa0");
-      else if(rev||knownPoint(t)) dot((t.x-S.px)*sc,(t.z-S.pz)*sc,3,"#3fe0c0"); }
-    const sniff=coltSniffT>0, sniffR=115;
-    for(const a of animals){
-      if(!a.alive) continue; const ax=a.group.position.x, az=a.group.position.z, d=dist(ax,az,S.px,S.pz);
-      const sd=sniff&&d<sniffR;
-      if(a.tame) dot((ax-S.px)*sc,(az-S.pz)*sc,3,"#5ad0ff");
-      else if(a.kind==="wolf"&&(rev||sd||d<30)) dot((ax-S.px)*sc,(az-S.pz)*sc,sd?3.0:2.6,"#e0463c");
-      else if(a.kind==="bear"&&(rev||sd||d<40)) dot((ax-S.px)*sc,(az-S.pz)*sc,4.2,"#b0442a");
-      else if(a.kind==="boar"&&(rev||sd||d<25)) dot((ax-S.px)*sc,(az-S.pz)*sc,sd?2.9:2.6,a.rage>0?"#ff8a3a":"#a0703a");
-      else if(a.kind==="deer"&&(rev||sd)) dot((ax-S.px)*sc,(az-S.pz)*sc,sd?2.6:2.2,"#d0b080");
-      else if(a.kind==="goat"&&(rev||sd)) dot((ax-S.px)*sc,(az-S.pz)*sc,sd?2.4:2.0,"#e6dac6");
-      else if(a.kind==="rabbit"&&(rev||sd)) dot((ax-S.px)*sc,(az-S.pz)*sc,sd?2.0:1.6,"#c8b4a0");
-    }
-    for(const s of savages){
-      if(!s.alive) continue;
-      if(S.blood&&s.bloodRaider){ dot((s.x-S.px)*sc,(s.z-S.pz)*sc,3.8,"#ff2424"); continue; }
-      if(rev||(sniff&&dist(s.x,s.z,S.px,S.pz)<sniffR)||dist(s.x,s.z,S.px,S.pz)<40) dot((s.x-S.px)*sc,(s.z-S.pz)*sc,sniff?3.4:3,"#ff5a2a");
-    }
-    if(heli.visible) dot((heli.position.x-S.px)*sc,(heli.position.z-S.pz)*sc,4.5,"#7fe08a");
-    {
-      for(const ln of lorePickups){
-        if(!rev&&!knownPoint(ln))continue;
-        dot((ln.x-S.px)*sc,(ln.z-S.pz)*sc,3.2,ln.g.visible?"#ffe47a":"#918467");
-      }
-    }
+    drawMapObjects(mctx,sc,rev);
     if(coltSniffT>0){
       const pulse=(Date.now()%1200)/1200;
       mctx.strokeStyle=`rgba(90,220,255,${(1-pulse)*0.65})`; mctx.lineWidth=1.4;
@@ -21588,7 +21682,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     parrow:"Venom-tipped arrows: 2% max HP/sec for 5s. No stacking or refresh.",
     citadelKey:"The Chieftain’s crowned key. Unlocks the chest on the Citadel altar.",
     cabinKey:"Old iron key looted from the Cabin Bear. Unlocks the Ranger's Cabin door.",
-    bunkerKey:"Heavy military key looted from the Bunker Guardian. Unlocks the armored bunker hatch.",
+    bunkerKey:"Heavy military key from the submerged pistol case. Unlocks the armored bunker hatch.",
     steelAxeItem:"Steel Axe (+45% damage and fast chopping, durability 260).",
     compassItem:"Shows your bearing and allows you to mark a waypoint on the map.",
     flashlightItem:"High-powered tactical flashlight with a long beam. Turns on automatically (toggle with L / Backpack).",
@@ -23263,6 +23357,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           } else {
             S.inv[k]=(S.inv[k]||0)+qty;
             if(k==="radio") say("📻 You found a Radio Part! ("+S.inv.radio+"/3)",3800);
+            if(k==="bunkerKey"){S.bunkerKeyLooted=true;say("Bunker key acquired. The armored hatch can now be unlocked.");}
           }
           cl[k]=0;
           if(activeCrate.special==="cabin") S.cabinChestLoot=Object.assign({},cl);
@@ -23608,7 +23703,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(activeTower===treeHouse)return null;
         return {type:"descend",label:"E — Climb down watchtower"};
       }
-      for(const e of savages)if(!e.alive&&e.carcass&&e.onTower===lookout&&(!e.looted||e.embeddedProj?.length)&&dist(e.x,e.z,S.px,S.pz)<1.65&&(S.equip==='knife'||e.embeddedProj?.length||e.role==='bunkerBoss'&&!S.bunkerKeyLooted))return {type:'savageCarcass',ref:e,label:'E — Recover gear from attacker'};
+      for(const e of savages)if(!e.alive&&e.carcass&&e.onTower===lookout&&(!e.looted||e.embeddedProj?.length)&&dist(e.x,e.z,S.px,S.pz)<1.65&&(S.equip==='knife'||e.embeddedProj?.length))return {type:'savageCarcass',ref:e,label:'E — Recover gear from attacker'};
       for(const ln of lorePickups){
         if(S.notesFound&&S.notesFound.includes(ln.id)) continue;
         if(dist(S.px,S.pz,ln.x,ln.z)<2.3&&Math.abs(ln.y-S.py)<2.0){
@@ -23702,7 +23797,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         else if(S.equip==="knife") lbl=nP>0?`E — Harvest savage (Knife) & ammo (${nP})`:"E — Harvest savage (Knife)";
         else if(nP>0) lbl=`E — Recover ammo (${nP}) · Knife to harvest`;
         else lbl=S.knife?"Equip your knife to harvest resources":"You need a Knife to harvest resources";
-        const sLbl=s===citadelBossRef&&chiefHasKey()?"E — Take Citadel Key from Chieftain":(s.role==="bunkerBoss"&&!S.bunkerKeyLooted)?"E — Take Bunker Key from Guardian":lbl;
+        const sLbl=s===citadelBossRef&&chiefHasKey()?"E — Take Citadel Key from Chieftain":lbl;
         const prize=bossPrize(s);
         tryPick("savageCarcass",s,prize?(sLbl===lbl?"E — Take "+NAMES[prize]:sLbl+" + "+NAMES[prize]):sLbl,s.x,savageBaseY(s)+.32,s.z,3.4,1.05);
       }
@@ -23724,9 +23819,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       tryPick("cabinChest",null,crateHasLoot(CABIN.crateObj)?"E — Open Ranger's Chest":"E — Inspect Ranger's Chest (empty)",CABIN.chestX,cabinY+0.8,CABIN.chestZ,3.4,1.15,2.4);
       tryPick("sleep",null,"E — Sleep in bed (choose hours)",CABIN.bedX,cabinY+0.95,CABIN.bedZ,3.2,1.15,2.2);
       if(!S.bunkerDoorOpen){
-        const _hasBkKey=S.bunkerKeyLooted&&(S.inv.bunkerKey||0)>0&&(!bunkerBossRef||!bunkerBossRef.alive);
+        const _hasBkKey=S.inv.bunkerKey>0;
         const bkDoorLbl=!S.bunkerUnlocked
-          ? (_hasBkKey ? "E — Unlock & open bunker hatch (Bunker Key)" : "🔒 Bunker hatch is locked — defeat and loot the Bunker Guardian for the key")
+          ? (_hasBkKey ? "E — Unlock & open bunker hatch (Bunker Key)" : "🔒 Bunker hatch is locked — key in the pistol case under the orange buoy")
           : "E — Open bunker hatch";
         tryPick("bunkerDoor",null,bkDoorLbl,BUNKER.entX,bunkerY+1.2,BUNKER.entZ,4.0,1.35,2.8);
       } else {
@@ -23772,6 +23867,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     for(const ln of lorePickups){
       if(S.notesFound&&S.notesFound.includes(ln.id)) continue;
+      if(ln.id==="note3"){
+        const local=cabinLocal(S.px,S.pz);
+        if(!S.cabinUnlocked||Math.abs(local.z)>2.95||Math.abs(local.x)>3.45)continue;
+      }
       tryPick("loreNote",ln,`E — Read: ${ln.def.title}`,ln.x,ln.y+.25,ln.z,3.4,1.1,3.0);
     }
     if(CITADEL.towers){
@@ -23967,6 +24066,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       setCrateLid(r,true);
       if(r.lootGroup) r.lootGroup.visible=true;
       const loot=r.gun?{[r.gun]:1,[guns[r.gun].ammo]:guns[r.gun].batch}:supplies();
+      if(r===lakeCase&&!S.bunkerKeyLooted&&!S.bunkerUnlocked)loot.bunkerKey=1;
       if(r.part){ loot.radio=1; r.part=false; Aud.radio(); }
       r.loot=loot;
       const cy=r.group?r.group.position.y+.65:heightAt(r.x,r.z)+.65;
@@ -24215,7 +24315,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(e.isCabinGuard&&!S.cabinKeyLooted)items.cabinKey=1;
     const prize=bossPrize(e);
     if(prize)items[prize]=1;
-    if(e.role==="bunkerBoss"&&!S.bunkerKeyLooted)items.bunkerKey=1;
+
     if(e===citadelBossRef&&chiefHasKey())items.citadelKey=1;
     return items;
   }
@@ -24881,13 +24981,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(t.type==="bunkerDoor"){
       if(!fresh) return;
       if(!S.bunkerUnlocked){
-        if(S.bunkerKeyLooted&&(S.inv.bunkerKey||0)>0&&(!bunkerBossRef||!bunkerBossRef.alive)){
+        if(S.inv.bunkerKey>0){
           useKey("bunkerKey"); S.bunkerUnlocked=true; S.bunkerDoorOpen=true;
           if(BUNKER.doorCol) BUNKER.doorCol.mode="disabled";
           Aud.build();
           say("🗝️ Unlocked the armored bunker hatch! Interact again to climb down the ladder.",4800);
         } else {
-          say("🔒 Bunker hatch is locked! Defeat and loot the Bunker Guardian for the key.",4600);
+          say("🔒 Bunker hatch is locked! Dive under the orange buoy for the key in the pistol case.",4600);
         }
         return;
       }
@@ -24905,7 +25005,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       return;
     }
     if(t.type==="enterBunker"){
-      if(!fresh||window._bunkerTransBusy) return;
+      if(!fresh||!S.bunkerUnlocked||!S.bunkerDoorOpen||window._bunkerTransBusy) return;
       bunkerTransition(true);
       return;
     }
@@ -25051,7 +25151,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const prize=bossPrize(s);
       if(prize){
         S.inv[prize]++;setWeaponTaken(s,true);
-        const key=s===citadelBossRef?chiefHasKey()?"citadelKey":null:!S.bunkerKeyLooted?"bunkerKey":null;
+        const key=s===citadelBossRef&&chiefHasKey()?"citadelKey":null;
         if(key){S[key+"Looted"]=true;S.inv[key]=1;}
         Aud.craft();say("Taken: "+NAMES[prize]+(key?" + "+NAMES[key]:"")+". Equip from backpack.",3800);
         return;
@@ -25061,13 +25161,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         say("Citadel Key acquired. You can now open the altar chest.",3600);
         return;
       }
-      if(s.role==="bunkerBoss"&&!S.bunkerKeyLooted){
-        S.bunkerKeyLooted=true; S.inv.bunkerKey=(S.inv.bunkerKey||0)+1; Aud.craft();
-        if(S.equip!=="knife"){
-          say("🗝️ Found the Bunker Key on the Guardian! Equip a Knife to harvest bones and hide.",4800);
-          return;
-        }
-      }
+
       if(nP>0&&(s.looted||S.equip!=="knife")){
         const recTxt=recoverEmbeddedProj(s);
         if(s.looted){ s.carcass=false; s.group.visible=false; }
@@ -25673,6 +25767,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     cyclingPump=g===guns.shotgun;
     S.inv[g.ammo]--; attackCd=g.delay; gunKick=1;
+    learned("fire");
     shake=Math.max(shake,g===guns.pistol?.17:.32);
     Aud.gunshot(S.heldItem); makeNoise(S.px,S.pz,1.8);
     // Cast through the reticle in both cameras. Check the shooter's line separately
@@ -25730,6 +25825,31 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
     }
   }
+  function lessonWeapon(){
+    if(S.equip==="axe"&&S.steelAxe)return "steelAxe";
+    return heldWeapon()||(["fist","knife","axe","pick","spear","bow","torch"].includes(S.equip)?S.equip:null);
+  }
+  function learned(action){
+    const weapon=lessonWeapon();
+    if(weapon)(S.weaponLessons??={})[weapon+"."+action]??=true;
+  }
+  function weaponPrompt(){
+    const weapon=lessonWeapon();
+    if(!weapon||S.swimming||climbState||seat||buildMode)return "";
+    const hints=[],primary=gpActive?"RT":"Left click",secondary=gpActive?"LT":"Right click";
+    const add=(id,text)=>{if(!S.weaponLessons?.[weapon+"."+id])hints.push(text);};
+    if(guns[weapon]||weapon==="bow"||weapon==="spear")add("aim",secondary+" Aim");
+    if(guns[weapon])add("fire",primary+" Fire");
+    else if(weapon==="bow"){
+      add("fire","Hold & release "+primary+" to shoot");
+      if(!gpActive&&arrowTypes.filter(t=>S.inv[arrowKeys[t]]>0).length>1)add("arrows","R Switch arrows");
+    }else{
+      add("attack",primary+(weapon==="spear"?" Thrust":" Attack"));
+      if(weapon==="spear")add("throw","Hold "+secondary+" + release "+primary+" to throw");
+      if(heldWeapon())add("block","Hold "+secondary+" to block");
+    }
+    return hints.join(" · ");
+  }
   function attack(){
     if(shot)return;
     if(!running||paused||ended||climbState) return;
@@ -25760,6 +25880,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(gunInHand()){fireGun(gunInHand());return;}
     if(S.equip==="bow"){ shoot(); return; }
     attackCd=(S.equip==="knife"?.38:(S.equip==="spear"?.46:.5)); swingMode=(S.equip==="spear"||S.equip==="knife")?"thrust":"vert"; swing=1;
+    learned("attack");
     const fx=-Math.sin(S.yaw), fz=-Math.cos(S.yaw);
     const spT=wTier("spear"), axT=wTier("axe"), knT=wTier("knife");
     const reach=S.equip==="spear"?(3.4+spT*.36):2.8, fl=lvl("fight");
@@ -25929,6 +26050,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(!ammo){ say("No arrows left. Craft some in Crafting or at a Workbench."); attackCd=.4; return; }
     const fire=ammo==="fire", poison=ammo==="poison";
     S.inv[arrowKeys[ammo]]--;
+    learned("fire");
     attackCd=.65; swing=1; Aud.shoot(); makeNoise(S.px,S.pz,S.crouch?.4:.9);
     if(window._startleBirds && !S.crouch) window._startleBirds(S.px,S.pz,1.15);
     const {dir,spd,origin}=projLaunchParams("bow",pow);
@@ -25941,6 +26063,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function throwSpear(pow=1){
     if(attackCd>0||!S.spear) return;
     attackCd=.65; swing=1; spearThrowAnim=1; Aud.shoot(); makeNoise(S.px,S.pz,S.crouch?.45:.85);
+    learned("throw");
     if(window._startleBirds && !S.crouch) window._startleBirds(S.px,S.pz,1.05);
     const {dir,spd,origin}=projLaunchParams("spear",pow);
     const m=makeProjectileMesh("spear",false); m.quaternion.setFromUnitVectors(UP,dir);
@@ -28586,7 +28709,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           flashSpot.decay=S.inBunker?0.42:0.28;
         }
         if(S.inBunker){
-          flashSpot.position.x=clamp(flashSpot.position.x, BUNKER.x-5.15, BUNKER.x+5.15);
+          flashSpot.position.x=clamp(flashSpot.position.x, BUNKER.x-5.15, BUNKER.x+24.05);
           flashSpot.position.z=clamp(flashSpot.position.z, BUNKER.z-4.15, BUNKER.z+4.15);
           flashSpot.position.y=clamp(flashSpot.position.y, bunkerFloorY+0.35, bunkerFloorY+3.05);
           flashTarget.position.copy(flashSpot.position).addScaledVector(_flFwd, 30);
@@ -30281,6 +30404,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     dodgeCd=Math.max(0,dodgeCd-dt);
     const isMeleeForBlk=(heldWeapon()&&!gunInHand()||S.equip==="axe"||S.equip==="pick"||S.equip==="knife"||S.equip==="spear");
     blockHeld=!!(aiming&&isMeleeForBlk&&!climbState&&!S.swimming);
+    if(aiming&&!S.swimming&&!climbState&&!buildMode&&!seat){
+      if(gunInHand()||S.equip==="bow"||S.equip==="spear")learned("aim");
+      else if(blockHeld&&heldWeapon())learned("block");
+    }
     if(blockHeld) blockT+=dt; else blockT=0;
     const dodgeStep=12.5*Math.min(dt,dodgeT);
     dodgeT=Math.max(0,dodgeT-dt);
@@ -30375,7 +30502,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       const nextY=S.py+vMove*dt;
       // Leave the underground layer at its walls or roof, never in the rock above it.
-      if(S.inBunker&&(Math.abs(S.px-BUNKER.x)>5.55||Math.abs(S.pz-BUNKER.z)>4.55||nextY>bunkerFloorY+3.45))S.inBunker=false;
+      if(S.inBunker&&(S.px<BUNKER.x-5.55||S.px>BUNKER.x+24.45||Math.abs(S.pz-BUNKER.z)>4.55||nextY>bunkerFloorY+3.45))S.inBunker=false;
       const floor=S.inBunker?bunkerFloorY:surfaceY(S.px,S.pz);
       S.py=clamp(nextY,floor,115);
       S.vy=0; grounded=false; fallPeakY=S.py;
@@ -30527,7 +30654,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
     }
     if(S.inBunker&&!devFly){
-      S.px=clamp(S.px, BUNKER.x-5.0, BUNKER.x+5.0);
+      S.px=clamp(S.px, BUNKER.x-5.0, BUNKER.x+23.84);
       S.pz=clamp(S.pz, BUNKER.z-3.95, BUNKER.z+3.95);
       if(S.py<bunkerFloorY){ S.py=bunkerFloorY; S.vy=0; grounded=true; }
       if(S.py>bunkerFloorY+1.45){ S.py=bunkerFloorY+1.45; S.vy=Math.min(0,S.vy); }
@@ -30736,20 +30863,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const wSt=S.bottleFill>0?(S.bottleWater===2?`clean ${Math.round(S.bottleFill)}%`:`unboiled ${Math.round(S.bottleFill)}%`):"empty";
       hint.textContent=gpActive?`RT — Drink (${wSt}) · B — Drop · X — Backpack`:`Click — Drink (${wSt}) · E — Store in backpack`; hint.style.display="block";
     }
-    else if(gunInHand()&&!aiming&&!S.swimming&&!climbState&&!seat){
-      const g=gunInHand();
-      hint.textContent=(gpActive?"LT Aim · RT Fire":"Right click Aim · Click Fire")+"  |  "+ammoNames[g.ammo]+" ×"+S.inv[g.ammo];
-      hint.style.display="block";
-    }
-    else if(heldWeapon()){
-      if(gunInHand()||S.heldItem==="metalSword"&&!aiming)hint.style.display="none";
-      else {hint.textContent=(gpActive?"RT":"Click")+" — Attack ("+NAMES[S.heldItem]+")";hint.style.display="block";}
-    }
+    else if(heldWeapon())hint.style.display="none";
     else if(S.equip==="item"&&S.heldItem){
       const nm=NAMES[S.heldItem]||S.heldItem;
       hint.textContent=gpActive?`B — Drop (${nm}) · X — Store in backpack`:`E — Store in backpack (${nm})`; hint.style.display="block";
     }
     else hint.style.display="none";
+    const instructions=weaponPrompt();
+    if(instructions){
+      hint.textContent=(hint.style.display==="block"?hint.textContent+"  |  ":"")+instructions;
+      hint.style.display="block";
+    }
     updateAnimals(dt,night,sheltered);
     updateLakeFish(dt);
     updateSavages(dt,night); updateCitadelWorkers(dt); updateEnemyArrows(dt);
@@ -30826,8 +30950,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(devFly){
         camera.position.set(tx,Math.max(ty,(S.inBunker?bunkerFloorY:surfaceY(tx,tz))+.18),tz);
       } else if(S.inBunker){
-        tx=clamp(tx, BUNKER.x-5.05, BUNKER.x+5.05);
-        tz=clamp(tz, BUNKER.z-4.05, BUNKER.z+4.05);
+        [tx,tz]=bunkerCamera(clamp(tx,BUNKER.x-5.05,BUNKER.x+24.05),clamp(tz,BUNKER.z-4.05,BUNKER.z+4.05));
         ty=clamp(ty, bunkerFloorY+0.35, bunkerFloorY+3.00);
         camera.position.set(tx,ty,tz);
       } else if(inCab){
@@ -32256,6 +32379,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(S.equip==="flashlight") S.equip="fist";
       if(!S.cabinKeyLooted){ S.inv.cabinKey=0; S.cabinUnlocked=false; S.cabinDoorOpen=false; if(cabinBearRef&&cabinBearRef.alive){ const cbw=guardCircuit[0]; cabinBearRef.homeX=cbw.x; cabinBearRef.homeZ=cbw.z; if(dist(cabinBearRef.group.position.x,cabinBearRef.group.position.z,cbw.x,cbw.z)>20){ cabinBearRef.group.position.set(cbw.x,heightAt(cbw.x,cbw.z),cbw.z); } } }
       if(!S.bunkerKeyLooted){ S.inv.bunkerKey=0; S.bunkerUnlocked=false; S.bunkerDoorOpen=false; }
+      // Previously looted pistol cases get just the missing key, never another gun.
+      if(!S.bunkerKeyLooted&&(lakeCase.opened||!lakeCase.left)){
+        lakeCase.loot={...lakeCase.loot,bunkerKey:1};
+        lakeCase.opened=true;lakeCase.left=1;lakeCase.group.visible=true;
+        setCrateLid(lakeCase,true);
+        if(lakeCase.lootGroup)lakeCase.lootGroup.visible=true;
+      }
       if(CABIN.doorCol) CABIN.doorCol.mode=S.cabinDoorOpen?"disabled":"both";
       if(CABIN.doorPivot) CABIN.doorPivot.rotation.y=S.cabinDoorOpen?-1.65:0;
       if(BUNKER.doorCol) BUNKER.doorCol.mode=S.bunkerDoorOpen?"disabled":"both";
@@ -32365,8 +32495,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       let tz=S.pz+cy_*cp_*camDist-sy_*shOff;
       let ty=pivY-sp_*camDist+.14;
       if(S.inBunker){
-        tx=clamp(tx,BUNKER.x-5.05,BUNKER.x+5.05);
-        tz=clamp(tz,BUNKER.z-4.05,BUNKER.z+4.05);
+        [tx,tz]=bunkerCamera(clamp(tx,BUNKER.x-5.05,BUNKER.x+24.05),clamp(tz,BUNKER.z-4.05,BUNKER.z+4.05));
         ty=clamp(ty,bunkerFloorY+0.35,bunkerFloorY+3.00);
       } else {
         const minG=(S.underwater?heightAt(tx,tz):Math.max(heightAt(tx,tz),-.35))+.36;
@@ -32561,7 +32690,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 2.3</small>`;
+      <small class="menu-version">Version: Beta 2.4</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
