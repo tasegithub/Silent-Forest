@@ -7449,7 +7449,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       l._v=v;
       l.g.gain.setTargetAtTime(v,ctx.currentTime,.35);
     }
-    function play(key, vol=0.75, rMin=0.94, rMax=1.06, delay=0, ref=null, offset=0){
+    function play(key, vol=0.75, rMin=0.94, rMax=1.06, delay=0, ref=null, offset=0, soften=false){
       if(!ctx||settings.muted||activeVoices>=28) return;
       if(ctx.state==="suspended") ctx.resume();
       const buf=B[key]; if(!buf) return;
@@ -7458,7 +7458,13 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       s.buffer=buf;
       s.playbackRate.value=rMin+Math.random()*(rMax-rMin);
       const g=ctx.createGain();
-      g.gain.setValueAtTime(vol,t);
+      if(soften){
+        const duration=(buf.duration-offset)/s.playbackRate.value;
+        g.gain.setValueAtTime(0,t);
+        g.gain.linearRampToValueAtTime(vol,t+Math.min(.008,duration*.2));
+        g.gain.setValueAtTime(vol,t+duration-Math.min(.09,duration*.3));
+        g.gain.linearRampToValueAtTime(0,t+duration);
+      }else g.gain.setValueAtTime(vol,t);
       const p=position(ref);
       let pan=null, lp=null;
       if(p){
@@ -7478,6 +7484,12 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       recent[key]=i;
       return key+i;
     }
+    function footfall(key,weight){
+      const level=(key==="mud"?.1075:key==="snow"||key==="wood"?.27:key==="water"?.3:.35)*(S.crouch?.65:1);
+      play(variant(key,5),weight*level*(.94+.12*sndRand()),.965,1.035,0,null,0,true);
+    }
+    // Blend successive contacts without cutting off samples already playing.
+    const movementMix=new Map();
     return {
       init, setVol,
       info(){return {state:ctx?.state,decoded:Object.keys(B).length,loops:Object.keys(L).length,room,stepsN,last:recent,activeVoices,peakReduction:dyn?.reduction}},
@@ -7507,10 +7519,25 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       silence(){ if(ctx) for(const k in L){ L[k]._v=0; L[k].g.gain.setTargetAtTime(0,ctx.currentTime,.2); } rotorHold=0; _audAcc=0.06; },
       pause(v){ if(v&&ctx){ for(const k in L){ L[k]._v=0; L[k].g.gain.setTargetAtTime(0,ctx.currentTime,.08); } _audAcc=0.06; } },
       step(water,snow,wood){
-        const key=surface(water,snow,wood);
         stepsN++;
-        const level=(key==="mud"?.215:key==="snow"||key==="wood"?.27:key==="water"?.3:.35)*(S.crouch?.65:1);
-        play(variant(key,5),level*(.94+.12*sndRand()),.965,1.035);
+        footfall(surface(water,snow,wood),1);
+      },
+      movement(swimming,water,snow,wood,run,first){
+        const key=swimming?"swim":surface(water,snow,wood);
+        if(!swimming)stepsN++;
+        if(first)movementMix.clear();
+        let incoming=1;
+        for(const [name,weight] of movementMix){
+          if(name===key)continue;
+          const remaining=weight*.36;
+          if(remaining<.025)movementMix.delete(name);
+          else { movementMix.set(name,remaining); incoming-=remaining; }
+        }
+        movementMix.set(key,incoming);
+        for(const [name,weight] of movementMix){
+          if(name==="swim")play("swim",weight*(.28+.11*run),.86+.12*run,.98+.1*run,0,null,0,true);
+          else footfall(name,weight);
+        }
       },
       shiver(level){play("shiver",.44+.45*level,.91,1.05);},
       swimStroke(fast){
@@ -12057,10 +12084,19 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         guard.rotation.y=Math.PI/2;
         const blade=contour(g,M.steel,[[.17,-.056,.056,.011],[.28,-.054,.054,.012],[.34,-.044,.044,.01],
           [.98,-.03,.03,.008],[1.18,-.001,.001,.001]],.013);
-        blade.rotation.set(-Math.PI/2,0,Math.PI/2,"ZXY");
+        // Map contour length (+Z) to grip axis (+Y), width to guard axis (+X).
+        blade.geometry.rotateX(-Math.PI/2).rotateY(-Math.PI/2);
         for(const s of [-1,1]){
           const fuller=plate(g,M.iron,[[-.01,.248],[.01,.248],[.005,.92],[0,1.02],[-.005,.92]],.002);
-          fuller.rotation.y=Math.PI/2;fuller.position.z=.011*s;
+          fuller.rotation.y=Math.PI/2;
+          // Follow the taper on both faces, keeping the inlay embedded.
+          const pos=fuller.geometry.attributes.position;
+          for(let i=0;i<pos.count;i++){
+            const y=pos.getY(i);
+            const r=y<.28?.011+(y-.17)/110:y<.34?.012-(y-.28)/30:
+              y<.98?.01-(y-.34)/320:.008-(y-.98)*.035;
+            pos.setX(i,pos.getX(i)-s*(r-.001));
+          }
         }
         wrappedGrip(g,0,.036,.255);
         mergeStaticGroupByMaterial(g);
@@ -18495,6 +18531,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   const _pV12=new THREE.Vector3(), _pV13=new THREE.Vector3(), _pV14=new THREE.Vector3(), _pV15=new THREE.Vector3();
   const _pV16=new THREE.Vector3(), _pV17=new THREE.Vector3();
   const _AXIS_X=new THREE.Vector3(1,0,0), _AXIS_Y=new THREE.Vector3(0,1,0), _AXIS_Z=new THREE.Vector3(0,0,1), _NEG_Z=new THREE.Vector3(0,0,-1);
+  const guardRotation=new THREE.Quaternion().setFromAxisAngle(_AXIS_Z,-Math.PI/2);
+  function orientGuard(item,blend){
+    item.quaternion.identity();
+    if(!blend)return;
+    item.parent.getWorldQuaternion(_pQInv).invert();
+    _pQInv.multiply(playerModel.group.quaternion).multiply(guardRotation);
+    item.quaternion.slerp(_pQInv,blend);
+  }
   const _pM4=new THREE.Matrix4(), _pQ1=new THREE.Quaternion(), _pQ2=new THREE.Quaternion(), _pQ3=new THREE.Quaternion();
   const _pQ4=new THREE.Quaternion(), _pQ5=new THREE.Quaternion(), _pQ6=new THREE.Quaternion();
   const _pQInv=new THREE.Quaternion();
@@ -20974,7 +21018,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   let running=false, paused=false, ended=false;
   let rainTarget=0, fogTarget=0, weatherTimer=280+Math.random()*180, cloudCover=0.22, wolfWarn=0, hudTimer=0, grounded=true, warnT=0;
   let attackCd=0, swing=0, intCd=0, interactHeld=false, interactPressed=false, flash=0, bobT=0, elapsed=0;
-  let msgTimer=0, lightning=0, lightT=8, thunderIn=-1, howlT=25, shake=0, stepT=0, toastT=0, tipT=0, fov=activeBaseFov();
+  let msgTimer=0, lightning=0, lightT=8, thunderIn=-1, howlT=25, shake=0, stepT=0, stepRate=0, runMix=0, firstContact=true, toastT=0, tipT=0, fov=activeBaseFov();
   let noise=0, noiseX=0, noiseZ=0, waypoint=null, buildMode=null, ghost=null;
   let camH=1.7, hitT=0, bossRef=null, lastWinter=null, winterMix=0, pinnedRecipe=null, settingsView="main";
   let aiming=false, drawHeld=false, drawPower=0, gpPrevR2=false, mouseAim=false;
@@ -31417,17 +31461,20 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const travelled=Math.hypot(S.px-ox,S.pz-oz);
       const ratio=Math.min(1,travelled/(speed*dt));
       if(ratio>.14&&travelled<speed*dt*1.5){
-        stepT+=dt*ratio*(swimming?(canRun?1.35:.95):(canRun?3.2:2.2));
+        if(!stepRate)runMix=canRun?1:0;
+        const ease=1-Math.exp(-dt/.18);
+        runMix+=((canRun?1:0)-runMix)*ease;
+        const rate=(2.2+runMix)*(1-wade)+(.95+.4*runMix)*wade;
+        stepRate=stepRate?stepRate+(rate-stepRate)*ease:rate;
+        stepT+=dt*ratio*stepRate;
         if(stepT>=1){
           stepT-=1;
-          if(swimming) Aud.swimStroke(canRun);
-          else {
-            Aud.step(!S.inBunker&&(inWater||heightAt(S.px,S.pz)<.8),S.winter,S.climbed||S.inBunker);
-            if(!S.climbed&&!S.inBunker&&!inWater)groundMarks.step(S.px-ox,S.pz-oz);
-          }
+          Aud.movement(swimming,inWater,S.winter,S.climbed||S.inBunker,runMix,firstContact);
+          firstContact=false;
+          if(!swimming&&!S.climbed&&!S.inBunker&&!inWater)groundMarks.step(S.px-ox,S.pz-oz);
         }
-      }else stepT=0;
-    }else stepT=0;
+      }else { stepT=stepRate=0; firstContact=true; }
+    }else { stepT=stepRate=0; firstContact=true; }
     
   let torchLit=false;
     torchLit=tickTorch(dt);
@@ -31793,6 +31840,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const useFpSwim=!thirdPerson&&S.swimming&&!climbState&&hasGlbPlayer&&
       armViews.some(v=>v.arms.index.count)&&["lArm","lFore","lHand","rArm","rFore","rHand"].every(k=>playerModel.bones[k]);
     const useFpBow=!thirdPerson&&!isBuildTool&&S.equip==="bow"&&!S.swimming&&!climbState&&!sleepAnim;
+    blockBlend+=((blockHeld?1:0)-blockBlend)*Math.min(1,dt*12);
+    const swordGuard=heldWeapon()==="metalSword"?smooth(.01,.96,blockBlend):0;
     const useTrueFP=!thirdPerson&&hasGlbPlayer&&(!S.swimming||useFpSwim)&&!useFpBow;
     hand.visible=!useTrueFP&&!useFpBow&&!climbState&&!thirdPerson;
     /* Actualizare model 3D jucător (Soldier.glb în 3PS și True First-Person; viewmodel dedicat la înot și arc 1PS) */
@@ -32281,7 +32330,17 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             if(gw.flashlight) gw.flashlight.visible=false;
             gw.roast.visible=false;
             gw.item.visible=!equippedGun&&!climbState&&!S.swimming&&eq3==="item"&&!!S.heldItem;
-            if(gw.item.visible) syncHeldItemMeshes(S.heldItem);
+            if(gw.item.visible){
+              syncHeldItemMeshes(S.heldItem);
+              if(swordGuard&&bn.rArm&&bn.rFore&&bn.rHand){
+                const target=playerModel.group.worldToLocal(bn.rArm.getWorldPosition(_pV10));
+                const pole=_pV11.copy(target).add(_pV12.set(-.32,-.28,.14));
+                target.add(_pV12.set(-.10,.21,.37));
+                solveLimbCharIK(bn.rArm,bn.rFore,target,pole,_NEG_Z,_AXIS_X,.232,.241,swordGuard);
+                setBoneCharBasis(bn.rHand,_AXIS_Z,_AXIS_X,swordGuard);
+              }
+              orientGuard(gw.item,swordGuard);
+            }
           }
           if(fishing.active&&fishing.line&&fishing.bobber){
             const activeRod=(gw&&gw.rod&&gw.rod.visible)?gw.rod:(playerModel.weaps&&playerModel.weaps.rod);
@@ -32407,6 +32466,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           if(playerModel.weaps.flashlight) playerModel.weaps.flashlight.visible=false;
           playerModel.weaps.roast.visible=false;
           playerModel.weaps.item.visible=!climbState&&!S.swimming&&eq3==="item"&&!!S.heldItem;
+          if(playerModel.weaps.item.visible){
+            syncHeldItemMeshes(S.heldItem);
+            RA.root.rotation.x+=(-1.48-pb.rotation.x-RA.root.rotation.x)*swordGuard;
+            RA.mid.rotation.x+=(-.88-RA.mid.rotation.x)*swordGuard;
+            orientGuard(playerModel.weaps.item,swordGuard);
+          }
         }
       }
     }
@@ -32557,12 +32622,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       equipAnimT=Math.max(0,equipAnimT-dt);
       consumeAnimT=Math.max(0,consumeAnimT-dt);
       vmSwayX*=Math.max(0,1-dt*10); vmSwayY*=Math.max(0,1-dt*10);
-      blockBlend+=((blockHeld?1:0)-blockBlend)*Math.min(1,dt*12);
+
       const eqDip=(equipAnimT>0)?Math.sin((equipAnimT/0.28)*Math.PI*0.5)*0.28:0;
       const conK=(consumeAnimT>0)?Math.sin((consumeAnimT/0.40)*Math.PI):0;
       const breathVm=Math.sin(elapsed*1.9)*0.007;
       hand.rotation.set(swRot+blockBlend*0.42-eqDip*1.2+conK*0.65, swYaw+blockBlend*0.72+vmSwayX*1.6, swRoll-blockBlend*0.58);
       hand.position.set(.35+bobX+swX+vmSwayX-blockBlend*0.14-conK*0.16, -.34+bobY+swY+vmSwayY+breathVm-eqDip+blockBlend*0.09+conK*0.18, -.60+swZ+blockBlend*0.08+conK*0.14);
+      if(swordGuard){
+        hand.quaternion.slerp(_pQ1.setFromAxisAngle(_AXIS_Z,Math.PI/2),swordGuard);
+        hand.position.lerp(_pV1.set(.34,-.08,-.55),swordGuard);
+      }
       /* Mâna stângă vizibilă natural în partea stângă jos (poziție de gardă la pumn, echilibru la unelte) */
       leftSwimArm.rotation.set(eq==="fist"?0:-.14, .08, 0);
       leftSwimArm.position.set(eq==="fist"?-.35-bobX:-.38-bobX, eq==="fist"?-.35-bobY:-.42-bobY, -.58);
@@ -33479,7 +33548,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 3.2</small>`;
+      <small class="menu-version">Version: Beta 3.3</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
