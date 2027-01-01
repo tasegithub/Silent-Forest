@@ -203,6 +203,16 @@
     transition:width .08s,height .08s,background .08s;
   }
   #cross.hit{background:var(--danger);width:11px;height:11px}
+  #cross.scoped:before{
+    content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+    width:84vmin;height:84vmin;border-radius:50%;pointer-events:none;
+    border:8px solid #121617;box-shadow:0 0 0 105vmax #030505, inset 0 0 8vmin #000a;
+    background:radial-gradient(circle at center,#e9983e 0 2px,transparent 2.5px),
+      linear-gradient(#111,#111) center/100% 1px no-repeat,linear-gradient(#111,#111) center/1px 100% no-repeat,
+      linear-gradient(90deg,#101513 28%,transparent 28% 72%,#101513 72%) center/100% 4px no-repeat,
+      linear-gradient(#101513,#101513) center bottom/4px 28% no-repeat;
+  }
+  #cross.scoped.hit:before{border-color:var(--danger)}
   #bunkerFade{position:fixed;inset:0;background:#000;opacity:0;pointer-events:none;z-index:9990;transition:opacity .52s ease-in-out}
   #hint{
     left:50%;bottom:16%;transform:translateX(-50%);max-width:min(460px,88vw);
@@ -6816,7 +6826,16 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
    ultra:{n:"Ultra",tier:3,dpr:2,shadow:coarse?2048:4096,shadows:true,exposure:1.01,fogK:.82,shDist:54,drawFar:3600,rt:true,aniso:16,texScale:1,texRes:2048,postFX:true}
   };
 
-  const PRIZE_WEAPONS=["metalSword","doubleAxe"];
+  const steelAxeDamage=4.2;
+  const guns={
+    pistol:{name:"9mm Pistol",ammo:"round9",damage:steelAxeDamage,range:60,delay:.32,zoom:1.45,batch:8,cost:{stone:2,wood:1,bone:1}},
+    rifle:{name:"Sniper Rifle",ammo:"rifleAmmo",damage:6,range:128,delay:1.35,zoom:4,batch:4,cost:{stone:3,wood:2,bone:2}},
+    shotgun:{name:"Shotgun",ammo:"shell",damage:2*steelAxeDamage,range:26,delay:.92,zoom:1.25,batch:4,cost:{stone:3,wood:1,hide:1}}
+  };
+  const gunKeys=Object.keys(guns);
+  const ammoNames={round9:"9mm Rounds",rifleAmmo:"Rifle Rounds",shell:"Shotgun Shells"};
+  const gunInHand=()=>S.equip==="item"&&S.inv[S.heldItem]>0?guns[S.heldItem]:null;
+  const PRIZE_WEAPONS=["metalSword","doubleAxe",...gunKeys];
   const DPAD_TOOLS=["axe","pick","knife","spear","bow","rod",...PRIZE_WEAPONS];
   const DPAD_DIRS=["up","right","down","left"];
   const DPAD_ARROWS={up:"↑",right:"→",down:"↓",left:"←"};
@@ -7482,6 +7501,20 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       hurt(){ play("hurt",.82,.94,1.06); },
       eat(){ play("eat",.68,.94,1.06); },
       drink(){ play("drink",.72,.95,1.05); },
+      gunshot(kind){
+        if(!ctx||!fx)return;
+        const heavy=kind==="shotgun", rifle=kind==="rifle", len=heavy?.46:rifle?.39:.23;
+        const buf=ctx.createBuffer(1,Math.ceil(ctx.sampleRate*len),ctx.sampleRate);
+        const data=buf.getChannelData(0);
+        let low=0;
+        for(let i=0;i<data.length;i++){
+          const t=i/ctx.sampleRate,n=sndRand()*2-1;
+          low+=(n-low)*(heavy?.13:.23);
+          data[i]=n*Math.exp(-t*(rifle?72:125))*.8+
+            (low*1.4+.42*Math.sin((heavy?380:rifle?535:720)*t+9*(1-Math.exp(-t*140))))*Math.exp(-t*7/len);
+        }
+        const src=ctx.createBufferSource();src.buffer=buf;src.connect(fx);src.start();
+      },
       shoot(){ play("shoot",.78,.94,1.08); },
       craft(){ play("craft",.66,.95,1.08); },
       build(){ play("build",.76,.92,1.06); },
@@ -11451,11 +11484,167 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   applyPBR(_M_FLASH_BODY,"knurled_metal",[1.5,1.5],0x3b424c,0.75,{strength:1.8,rMin:.30,rMax:.56});
   applyPBR(_M_FLASH_GRIP,"knurled_metal",[3.0,3.0],0x262b32,1.45,{strength:2.8,rMin:.48,rMax:.80});
   applyPBR(_M_FLASH_BEZEL,"steel",[1,1],0x7b8594,0.90,{strength:2.0,rMin:.22,rMax:.48});
+  // The visor and the helmet rim extend past the eye. For a firearm close-up,
+  // reuse the actual skinned arm triangles and the same animated skeleton.
+  const armViews=[];
+  function registerArmView(mesh){
+    const full=mesh.geometry,{skinIndex,skinWeight}=full.attributes;
+    if(!mesh.isSkinnedMesh||!full.index||!skinIndex)return;
+    const armBone=mesh.skeleton.bones.map(b=>/(Arm|Hand)/.test(b.name));
+    const armVertex=new Uint8Array(skinIndex.count);
+    for(let i=0;i<armVertex.length;i++){
+      for(const component of ["getX","getY","getZ","getW"]){
+        if(armBone[skinIndex[component](i)]&&skinWeight[component](i)>.3){armVertex[i]=1;break;}
+      }
+    }
+    const indices=[],src=full.index.array;
+    for(let i=0;i<src.length;i+=3){
+      if(armVertex[src[i]]&&armVertex[src[i+1]]&&armVertex[src[i+2]])indices.push(src[i],src[i+1],src[i+2]);
+    }
+    const arms=new THREE.BufferGeometry();
+    for(const [name,attr] of Object.entries(full.attributes))arms.setAttribute(name,attr);
+    arms.setIndex(indices);
+    armViews.push({mesh,full,arms});
+  }
+  function showArmView(active){
+    for(const {mesh,full,arms} of armViews){
+      mesh.geometry=active?arms:full;
+      mesh.visible=!active||!!arms.index.count;
+    }
+  }
+  // Character space, +Z down the barrel. Grip centre is the origin for both cameras.
+  const firearmModels=new Map();
+  function firearmModel(kind){
+    if(firearmModels.has(kind))return firearmModels.get(kind);
+    const g=new THREE.Group(),pistol=kind==="pistol",rifle=kind==="rifle";
+    const finish=(color,m=.56,r=.39)=>new THREE.MeshStandardMaterial({color,metalness:m,roughness:r});
+    const blued=finish(0x404953),rubber=finish(0x17191a,.06,.76),edge=finish(0x899198),walnut=finish(0x854626,.05,.61);
+    const body=rifle?finish(0x68704b,.18,.69):pistol?rubber:walnut;
+    function block(mat,x,y,z,w,h,d){
+      const b=mesh(new THREE.BoxGeometry(w,h,d),mat,g);b.position.set(x,y,z);return b;
+    }
+    function tube(mat,y,z,r,l,parent=g){
+      const t=mesh(new THREE.CylinderGeometry(r,r,l,14),mat,parent);
+      t.rotation.x=Math.PI/2;t.position.set(0,y,z);return t;
+    }
+    block(body,0,0,0,.044,.145,.058).rotation.x=.24;
+    block(rubber,0,-.071,-.015,.048,.014,.064);
+    block(blued,0,.011,.061,.012,.043,.009).rotation.x=-.3;
+    block(blued,0,-.008,.057,.021,.007,.076);
+    block(blued,0,.014,.094,.021,.052,.008).rotation.x=-.25;
+    const end=pistol?.206:rifle?.826:.737;
+    if(pistol){
+      block(blued,0,.081,.076,.046,.049,.241);
+      block(rubber,0,.05,.077,.044,.025,.2);
+      for(let i=0;i<7;i++)block(rubber,0,.083,-.034+i*.007,.047,.031,.003).rotation.x=.32;
+      for(const s of [-1,1]){
+        block(rubber,s*.016,.111,-.023,.012,.014,.019);
+        block(edge,s*.016,.111,-.033,.005,.005,.002);
+      }
+      block(amberLight,0,.111,.177,.005,.012,.013);
+      tube(blued,.082,.196,.016,.02);
+    }else{
+      block(body,0,.042,-.149,.058,.086,.27).rotation.x=.12;
+      block(body,0,.02,-.276,.059,.128,.096);
+      block(rubber,0,.02,-.329,.064,.134,.02);
+      block(blued,0,.065,.088,.058,.077,.262);
+      block(edge,-.03,.075,.112,.004,.032,.113);
+      tube(blued,.092,(end+.16)/2,rifle?.014:.021,end-.16);
+      tube(rubber,.092,end-.03,.023,.06);
+      if(rifle){
+        block(rubber,0,-.004,.153,.046,.114,.072).rotation.x=.13;
+        block(body,0,.056,.337,.061,.054,.345);
+        for(const u of [.014,.164]){
+          block(rubber,0,.121,u,.033,.05,.022);
+          tube(blued,.157,u,.033,.022);
+        }
+        tube(blued,.157,.104,.024,.35);
+        tube(rubber,.157,-.046,.038,.109);
+        tube(finish(0x265960,.44,.14),.157,-.102,.031,.004);
+        tube(blued,.157,.264,.042,.106);
+        for(let i=0;i<5;i++)tube(blued,.157,-.084+i*.009,.04,.004);
+        block(rubber,0,.186,.083,.03,.026,.035);
+        block(blued,-.052,.071,.03,.061,.012,.012);
+        mesh(new THREE.SphereGeometry(.018,10,8),rubber,g).position.set(-.083,.07,.03);
+      }else{
+        tube(blued,.047,.431,.018,.5);
+        const slide=new THREE.Group();slide.name="pump";g.add(slide);
+        tube(walnut,.048,.316,.036,.222,slide);
+        for(let i=0;i<12;i++)tube(body,.048,.235+i*.015,.039,.008,slide);
+        mergeStaticGroupByMaterial(slide);
+        block(blued,0,.113,.395,.012,.009,.473);
+        block(amberLight,0,.126,.643,.005,.009,.01);
+      }
+    }
+    tube(rubber,pistol?.082:.092,end+.001,pistol?.011:.017,.003);
+    const pump=g.getObjectByName("pump");
+    mergeStaticGroupByMaterial(g,pump?new Set([pump]):undefined);
+    const flash=mesh(new THREE.OctahedronGeometry(.055),new THREE.MeshBasicMaterial({color:0xffdf88}),g,false);
+    flash.name="flash";flash.scale.set(1,1,2.25);flash.position.set(0,pistol?.082:.092,end+.095);flash.visible=false;
+    firearmModels.set(kind,g);return g;
+  }
+  const gunMount=new THREE.Group();
+  function poseFirearm(bn,solve,basis,fp){
+    const kind=S.heldItem,pistol=kind==="pistol",rifle=kind==="rifle";
+    const gun=firearmModel(kind);
+    if(gun.parent!==gunMount){
+      gunMount.clear();gunMount.add(gun);playerModel.group.add(gunMount);
+    }
+    gun.getObjectByName("flash").visible=gunKick>.7;
+    const pump=gun.getObjectByName("pump");
+    const pull=pump&&cyclingPump ? .075*Math.sin(Math.PI*clamp((.78-attackCd)/.39,0,1)):0;
+    if(pump)pump.position.z=-pull;
+    const pitch=clamp(S.pitch,-1.19,1.21),kick=gunKick*gunKick;
+    const v=(x,y,z)=>new THREE.Vector3(x,y,z);
+    const group=playerModel.group;
+    const local=bone=>group.worldToLocal(bone.getWorldPosition(new THREE.Vector3()));
+    const shoulder=local(bn.rArm),left=local(bn.lArm);
+    const center=shoulder.clone().lerp(left,.5);
+    const lift=aiming?.105:.024;
+    const reach=pistol?.39:.258;
+    gunMount.rotation.set(-pitch-kick*(pistol?.14:.085),aiming?0:.045,0);
+    const vector=(x,y,z)=>v(x,y,z).applyQuaternion(gunMount.quaternion);
+    gunMount.position.copy(center).add(v(aiming?-.044:-.129,lift,0))
+      .add(vector(0,0,reach-kick*.038));
+    // Measure the GLB bones in metres, independent of the import scale.
+    function arm(side,offset,pole,palmUp){
+      const upper=bn[side+"Arm"],fore=bn[side+"Fore"],hand=bn[side+"Hand"];
+      const base=side==="r"?shoulder:left,elbow=local(fore);
+      const wrist=gunMount.position.clone().add(offset);
+      const a=base.distanceTo(elbow),b=elbow.distanceTo(local(hand));
+      solve(upper,fore,wrist,base.clone().add(pole),palmUp,palmUp,a,b);
+      basis(hand,vector(0,0,1),palmUp);
+      for(const f of bn[side+"Fingers"]){
+        const trigger=side==="r"&&f.name.includes("Index");
+        f.rotation.z=(trigger?.45:1.03)*(f.name.endsWith("1")?.83:1);
+      }
+    }
+    arm("r",vector(-.035,0,-.108),v(-.46,-.58,-.24),vector(0,1,0));
+    if(pistol)arm("l",vector(.048,-.02,-.072),v(.43,-.55,-.12),vector(0,-1,0));
+    else arm("l",vector(.028,.008,.149-pull),v(.28,-.64,-.16),vector(-1,-.25,0));
+    if(fp){
+      // Put the eye behind the sights, compensating for the animated shoulders.
+      const eye=gunMount.position.clone().add(vector(aiming?0:.137,aiming?(pistol?.119:.131):rifle?.266:.215,pistol?-.34:-.244));
+      camera.position.copy(group.localToWorld(eye));
+    }
+  }
   function heldWeapon(){
     return S.equip==="item"&&S.inv[S.heldItem]>0&&PRIZE_WEAPONS.includes(S.heldItem)?S.heldItem:null;
   }
   function makeHeldItem3D(kind){
     const g=new THREE.Group();
+    if(guns[kind]){
+      const gun=firearmModel(kind).clone();
+      gun.getObjectByName("flash").visible=false;
+      const pump=gun.getObjectByName("pump");if(pump)pump.position.z=0;
+      gun.rotation.set(0,Math.PI/2,Math.PI/2);
+      gun.position.set(kind==="pistol"?-.08:-.24,.04,0);g.add(gun);return g;
+    }
+    if(ammoNames[kind]){
+      mesh(new THREE.CylinderGeometry(.017,.017,.075,10),kind==="shell"?safetyPaint:M.steel,g).position.y=.04;
+      mesh(new THREE.CylinderGeometry(.019,.019,.016,10),M.iron,g).position.y=.009;
+      return g;
+    }
     if(PRIZE_WEAPONS.includes(kind)){
       const sword=kind==="metalSword";
       if(!sword&&citadelBossRef?.glb){
@@ -14250,6 +14439,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
 
   /* ---- 8 Note de Jurnal (Lore colectabil în lume) ---- */
+  let outpost=null;
+  function depotFloor(x,z){
+    return outpost&&Math.abs(x-outpost.x)<3.4&&z>outpost.z-7.4&&z<outpost.z+1.2;
+  }
   const LORE_DEFS=[
     { id:"note1", title:"1. Emergency Note — Crash Camp",
       pos:()=>({ x:SPAWN.x, z:SPAWN.z-5.2, y:heightAt(SPAWN.x,SPAWN.z-5.2)+.22 }),
@@ -14805,7 +14998,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const wx=(gx+r1*0.92)*SG_STEP, wz=(gz+r2*0.92)*SG_STEP;
       const y=surfaceY(wx,wz);
       const slope=Math.abs(surfaceY(wx+1.2,wz)-y)+Math.abs(surfaceY(wx,wz+1.2)-y);
-      const ok=y>0.48&&y<23.0&&slope<1.2&&Math.hypot(wx,wz)<RADIUS-10&&dist(wx,wz,TOWER.x,TOWER.z)>3.5&&dist(wx,wz,CABIN.x,CABIN.z)>6.2&&dist(wx,wz,BUNKER.x,BUNKER.z)>4.2&&dist(wx,wz,RUINS.x,RUINS.z)>6.8&&dist(wx,wz,OLD_CAMP.x,OLD_CAMP.z)>4.8&&dist(wx,wz,WATERFALL.x,WATERFALL.z)>5.2&&!(CITADEL.altarX!=null&&dist(wx,wz,CITADEL.altarX,CITADEL.altarZ)<4.3)&&!(CITADEL.fireX!=null&&dist(wx,wz,CITADEL.fireX,CITADEL.fireZ)<2.2);
+      const ok=!depotFloor(wx,wz)&&y>0.48&&y<23.0&&slope<1.2&&Math.hypot(wx,wz)<RADIUS-10&&dist(wx,wz,TOWER.x,TOWER.z)>3.5&&dist(wx,wz,CABIN.x,CABIN.z)>6.2&&dist(wx,wz,BUNKER.x,BUNKER.z)>4.2&&dist(wx,wz,RUINS.x,RUINS.z)>6.8&&dist(wx,wz,OLD_CAMP.x,OLD_CAMP.z)>4.8&&dist(wx,wz,WATERFALL.x,WATERFALL.z)>5.2&&!(CITADEL.altarX!=null&&dist(wx,wz,CITADEL.altarX,CITADEL.altarZ)<4.3)&&!(CITADEL.fireX!=null&&dist(wx,wz,CITADEL.fireX,CITADEL.fireZ)<2.2);
       if(!ok){ _dmG.scale.setScalar(0); _dmG.position.set(wx,-50,wz); _dmG.updateMatrix(); sgInst.setMatrixAt(idx,_dmG.matrix); return; }
       const cover=.64+.18*Math.sin(wx*.78+Math.sin(wz*.74))+.22*Math.cos(wz*.67+wx*.27);
       const nearPickup=pickCells.has(cellCode(wx,wz));
@@ -14849,7 +15042,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const idx=((x%grassCount+grassCount)%grassCount)*grassCount+(z%grassCount+grassCount)%grassCount;
         const q=_h2(x,z),r=_h2(z,x+122),wx=(x+q)*coverConfig.clumpStep,wz=(z+r)*coverConfig.clumpStep,y=surfaceY(wx,wz);
         let d=.69+.3*Math.sin(.73*wx+Math.cos(wz*1.2))+.23*Math.cos(.94*wz+.48*wx);
-        if(y<.65||y>24||dist(wx,wz,CABIN.x,CABIN.z)<6.2||dist(wx,wz,CITADEL.x,CITADEL.z)<24||dist(wx,wz,BUNKER.x,BUNKER.z)<3.5||dist(wx,wz,TOWER.x,TOWER.z)<3||dist(wx,wz,_wreckInfo.x,_wreckInfo.z)<3.5||dist(wx,wz,RUINS.x,RUINS.z)<6.8||dist(wx,wz,OLD_CAMP.x,OLD_CAMP.z)<4.8||dist(wx,wz,WATERFALL.x,WATERFALL.z)<5.2)d=0;
+        if(depotFloor(wx,wz)||y<.65||y>24||dist(wx,wz,CABIN.x,CABIN.z)<6.2||dist(wx,wz,CITADEL.x,CITADEL.z)<24||dist(wx,wz,BUNKER.x,BUNKER.z)<3.5||dist(wx,wz,TOWER.x,TOWER.z)<3||dist(wx,wz,_wreckInfo.x,_wreckInfo.z)<3.5||dist(wx,wz,RUINS.x,RUINS.z)<6.8||dist(wx,wz,OLD_CAMP.x,OLD_CAMP.z)<4.8||dist(wx,wz,WATERFALL.x,WATERFALL.z)<5.2)d=0;
         const s=Math.max(0,d*(.87+.64*q))*(pickCells.has(cellCode(wx,wz))?.28:1);
         _dmG.position.set(wx,y-.01,wz);_dmG.rotation.set(0,r*6.28,0);_dmG.scale.set(s*1.36,s*1.045,s*1.36);_dmG.updateMatrix();
         bank.setMatrixAt(idx,_dmG.matrix);bank.setColorAt(idx,_cTmp.setHex(r>.91?0xa89b5b:r>.63?0x859143:r>.26?0x626f2c:0x616339).multiplyScalar(.72+q*.3));
@@ -14953,7 +15146,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const i=((iz%n+n)%n)*n+(ix%n+n)%n;
         const r=_h2(ix+51,iz+74),q=_h2(ix+73,iz-91),t=_h2(ix-11,iz+76);
         const x=(ix+.05+.9*r)*step,z=(iz+.05+.9*q)*step,y=surfaceY(x,z);
-        if(y<.59||y>23||x*x+z*z>(RADIUS-10)**2||dist(x,z,CABIN.x,CABIN.z)<6.2||
+        if(depotFloor(x,z)||y<.59||y>23||x*x+z*z>(RADIUS-10)**2||dist(x,z,CABIN.x,CABIN.z)<6.2||
            dist(x,z,BUNKER.x,BUNKER.z)<4.2||dist(x,z,TOWER.x,TOWER.z)<3.5||
            dist(x,z,CITADEL.x,CITADEL.z)<24||dist(x,z,_wreckInfo.x,_wreckInfo.z)<3.5||
            dist(x,z,RUINS.x,RUINS.z)<7.2||dist(x,z,OLD_CAMP.x,OLD_CAMP.z)<5.2||dist(x,z,WATERFALL.x,WATERFALL.z)<5.5){
@@ -16236,6 +16429,172 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   syncUltraRTShadows(SPAWN.x, SPAWN.z);
   for(const kind in wildlife)seedWildlife(kind,true);
 
+  // Select clearings only after all original resources and actors have been seeded.
+  // Appending the caches keeps the resource indices of earlier saves intact.
+  const armorySites=[];
+  function findClearing(x0,z0,dx,dz,w,back,front){
+    const obstacles=resources.filter(r=>r.col&&Math.abs(r.x-x0)<dx+w+4&&Math.abs(r.z-z0)<dz+front+back+4);
+    let best,score=Infinity;
+    for(let i=-dx;i<=dx;i+=2)for(let j=-dz;j<=dz;j+=2){
+      const x=x0+i,z=z0+j,y=heightAt(x,z);
+      let cost=.01*Math.hypot(i,j);
+      for(const r of obstacles)if(Math.abs(x-r.x)<w+r.col.radius&&r.z>z-back-r.col.radius&&r.z<z+front+r.col.radius)cost+=100;
+      for(const u of [-w,0,w])for(const v of [-back,0,front*.55,front]){
+        const h=heightAt(x+u,z+v);cost+=Math.abs(h-y)*.15+Math.max(0,1-h)*12;
+      }
+      if(cost<score){score=cost;best={x,y,z};}
+    }
+    return best;
+  }
+  function landmark(site){
+    const g=new THREE.Group();
+    g.position.set(site.x,site.y,site.z);scene.add(g);armorySites.push(g);
+    function box(m,x,y,z,w,h,d){
+      const b=mesh(boxGeoWorldUV(w,h,d),m,g);b.position.set(x,y,z);return b;
+    }
+    function solid(x,z,w,d,h,base=-1.5){
+      const b=addBoxCollider(site.x+x,site.z+z,0,0,0,w/2,d/2,"both",h-base);
+      b._gy=site.y+base;b.depot=true;
+    }
+    return {g,box,solid};
+  }
+  const amberLight=new THREE.MeshBasicMaterial({color:0xffb32e});
+  const safetyPaint=new THREE.MeshStandardMaterial({color:0xe49827,roughness:.8});
+  const lakeCase=makeCrate(LAKE.x,LAKE.z,false,{gun:"pistol",title:"Flight Officer’s Case"});
+  lakeCase.group.position.y=surfaceY(lakeCase.x,lakeCase.z);
+  {
+    const {g,box}=landmark({x:lakeCase.x,y:0,z:lakeCase.z}),depth=-lakeCase.group.position.y;
+    mesh(new THREE.CylinderGeometry(.025,.025,depth,6),M.iron,g).position.set(1,-depth/2,0);
+    for(let i=0;i<3;i++)mesh(new THREE.CylinderGeometry(.16,.19,.19,12),i===1?M.steel:safetyPaint,g).position.set(1,.04+i*.18,0);
+    box(M.iron,1,.65,0,.055,.41,.055);
+    box(amberLight,1,.87,0,.13,.19,.13);
+    lakeCase.group.rotation.y=0;
+    box(amberLight,0,.54-depth,.393,.16,.06,.025);
+    mergeStaticGroupByMaterial(g);
+  }
+  const treeHouse=findClearing(-110,-62,24,24,4,4,6);
+  const highCase=makeCrate(treeHouse.x,treeHouse.z-1.34,false,{gun:"rifle",title:"Scout’s Rifle Case"});
+  {
+    const {x,y,z}=treeHouse,{g,box}=landmark(treeHouse),h=6.3;
+    Object.assign(treeHouse,{rot:0,half:3.09,lx:x,lz:z+4.08,disX:x,disZ:z+4.76,topX:x,topZ:z+2.79,topY:y+h,faceYaw:Math.PI});
+    highCase.group.position.y=treeHouse.topY;highCase.group.rotation.y=0;
+    highCase.col.radius=highCase.col.base=0;
+    const oak=matDarkTimber;
+    // Forked trunk and a braced, wrap-around deck.
+    for(const side of [-1,1]){
+      const u=side*2.62;
+      mesh(new THREE.CylinderGeometry(.38,.76,16,10),M.trunk,g).position.set(u,6.6,-2.64);
+      addCollider(x+u,z-2.64,.75,15);
+      for(let i=0;i<5;i++){
+        const crown=mesh(new THREE.IcosahedronGeometry(1,1),M.leaves,g);
+        crown.position.set(u+Math.cos(i*2)*2.3,12+i*.73,-2.64+Math.sin(i*2)*2.4);
+        crown.scale.set(3.45,2.4,3.5);
+      }
+      box(oak,u,h-.4,0,.35,.45,7.3);
+      box(oak,u,h-2,-.38,.27,.28,5.6).rotation.x=-.64;
+      box(oak,side*.48,h/2,3.78,.14,h+1.35,.14);
+      box(oak,side*2.2,h+.86,3.49,2.7,.1,.1);
+      box(oak,side*3.49,h+.86,0,.1,.1,7);
+      for(const v of [-3.48,0,3.48])box(oak,side*3.49,h+.49,v,.13,1,.13);
+      for(const v of [-2,2])box(oak,side*2,h+1.28,v,.18,2.65,.18);
+      for(let i=0;i<12;i++){
+        const a=h+.11+i*.214;
+        if(i<5||i>8)box(M.wood,side*2,a,0,.13,.2,4);
+        else for(const v of [-1.48,1.48])box(M.wood,side*2,a,v,.13,.2,1.04);
+        box(M.wood,side*1.42,a,2,1.17,.2,.14);
+      }
+      box(oak,side*1.15,h+2.97,0,2.5,.17,4.9).rotation.z=-side*.34;
+    }
+    for(let i=0;i<22;i++)box(M.wood,0,h-.11,-3.465+i*.33,7.22,.18,.322);
+    for(let i=0;i<12;i++)box(M.wood,0,h+.11+i*.214,-2,4,.2,.14);
+    for(let i=0;i<16;i++)box(M.wood,0,h-.18-i*.415,3.8,1.02,.09,.125);
+    box(oak,0,h+.86,-3.49,7,.1,.1);
+    box(oak,0,h+2.57,2.04,4.42,.26,.22);
+    box(amberLight,1.12,h+1.85,2.16,.18,.31,.2);
+    for(let i=0;i<3;i++)box(safetyPaint,.48,h-.46-i*.25,3.87,.15,.13,.05);
+    mergeStaticGroupByMaterial(g);
+  }
+  outpost=findClearing(-48,-599,24,2,6,7,14);
+  const depotCase=makeCrate(outpost.x,outpost.z-5.3,false,{gun:"shotgun",title:"Depot 07 · Weapons Locker"});
+  {
+    const {x,y,z}=outpost,{g,box,solid}=landmark(outpost);
+    const concrete=matBunkerConcrete,iron=M.iron,black=matDarkTimber;
+    const sign=new THREE.MeshBasicMaterial({map:panelTexture(512,128,c=>{
+      c.fillStyle="#282d29";c.fillRect(0,0,512,128);c.strokeStyle=c.fillStyle="#ffd078";
+      c.lineWidth=5;c.strokeRect(6,6,500,116);c.font="bold 66px monospace";c.textAlign="center";c.fillText("DEPOT  07",256,88);
+    })});
+    const wire=new THREE.MeshStandardMaterial({color:0x706d5e,side:THREE.DoubleSide,alphaTest:.4,map:panelTexture(512,128,c=>{
+      c.strokeStyle="#ddd9ce";c.lineWidth=2;
+      for(let i=-128;i<650;i+=16){c.beginPath();c.moveTo(i,0);c.lineTo(i+96,128);c.moveTo(i,0);c.lineTo(i-96,128);c.stroke();}
+    })});
+    function fence(u,v,len,side=false){
+      const p=mesh(new THREE.PlaneGeometry(len,2.8),wire,g);
+      p.position.set(u,1.1,v);p.rotation.y=side?Math.PI/2:0;
+      solid(u,v,side?.12:len,side?len:.12,2.7);
+      for(let i=-len/2;i<=len/2;i+=2)box(iron,u+(side?0:i),.75,v+(side?i:0),.13,4.2,.13);
+      for(const h of [.22,2.5,2.75])box(iron,u,h,v,side?.055:len,.052,side?len:.055);
+    }
+    for(const s of [-1,1]){
+      for(let i=0;i<6;i++){
+        const rock=mesh(new THREE.DodecahedronGeometry(1,0),M.stone,g);
+        rock.position.set(s*(9+i*.92),.45,-6-i*2.45);
+        rock.scale.set(6.5+i,5.8+i*1.9,6.7);rock.rotation.y=i*1.92;
+      }
+      box(concrete,s*4.75,1.2,-3.4,3.6,6.5,7.4);solid(s*4.75,-3.4,3.6,7.4,5);
+      box(iron,s*2.8,1.22,-.1,.38,5,.48);
+      for(let i=0;i<6;i++)box(iron,s*2.85,1,-i-1,.3,5,.16);
+      box(amberLight,s*2.78,3.05,.19,.19,.29,.1);
+      fence(6*s,6.25,12,true);
+      fence(4*s,12.25,4);
+      // Staggered roadblocks leave alternating gaps.
+      const u=s*1.45,v=s===1?8.9:4.6;
+      const base=heightAt(x+u,z+v)-y;
+      box(concrete,u,base+.12,v,7.8,2.25,.66);
+      solid(u,v,7.8,.66,base+1.25);
+      box(black,u,base+.94,v+.34,7.78,.5,.05);
+      for(let i=-5;i<=5;i++)box(safetyPaint,u+i*.68,base+.94,v+.375,.29,.53,.032).rotation.z=-.5;
+    }
+    box(concrete,0,4.12,-3.35,13.2,1.4,7.5);
+    box(concrete,0,1,-7,6,6.5,.55);solid(0,-7,6,.55,5);
+    box(iron,0,3.31,-.05,6,.38,.55);
+    mesh(new THREE.PlaneGeometry(4,.96),sign,g).position.set(0,4.07,.43);
+    const cap=mesh(new THREE.DodecahedronGeometry(1,1),M.stone,g);
+    cap.scale.set(12,9,10);cap.position.set(0,3.1,-17.4);
+    for(const v of [-1,-4]){
+      box(iron,0,3.38,v,5.9,.22,.25);
+      box(amberLight,0,3.25,v,1.2,.08,.17);
+    }
+    // Lay the apron over the terrain triangles, including on sloping seeds.
+    const apron=new THREE.PlaneGeometry(5.86,8,18,24);
+    apron.rotateX(-Math.PI/2);
+    const slab=apron.attributes.position;
+    for(let i=0;i<slab.count;i++)slab.setY(i,surfaceY(x+slab.getX(i),z-3+slab.getZ(i))-y+.034);
+    apron.computeVertexNormals();
+    mesh(apron,concrete,g).position.z=-3;
+    depotCase.group.position.y=surfaceY(depotCase.x,depotCase.z)+.045;
+    depotCase.group.rotation.y=0;
+    // Ribbed steel blast doors, left open on their runners.
+    for(const s of [-1,1]){
+      box(iron,s*2,1.18,.16,1.72,4.45,.16);
+      for(let i=0;i<7;i++)box(black,s*(1.24+i*.24),1.18,.26,.045,4.45,.052);
+      box(safetyPaint,s*1.13,1.18,.27,.11,4.45,.05);
+      solid(s*2,.16,1.78,.24,3.42);
+      for(let i=0;i<4;i++)box(iron,s*2.79,2.64,-1-i*1.52,.3,.09,1.6);
+    }
+    mergeStaticGroupByMaterial(g);
+    for(const s of [-1,1]){
+      const cx=x+s*2,cz=z+(s===1?14:10.6);
+      makeSavage(cx,cz,s===1?"brute":"archer",{guardZone:"depot",patrol:{cx,cz,r:.8,dir:s}});
+    }
+  }
+  // Also update journal entries collected before the caches were added.
+  function bearingHint(from,to){
+    const dx=to.x-from.x,dz=to.z-from.z;
+    return Math.round(Math.hypot(dx,dz))+" m at "+((Math.round(Math.atan2(dx,-dz)*180/Math.PI)+360)%360)+"°";
+  }
+  LORE_DEFS.find(n=>n.id==="note1").text+=" The flight officer lost his 9mm case over a lake, "+bearingHint(SPAWN,LAKE)+" from camp. Dive under the orange buoy.";
+  LORE_DEFS.find(n=>n.id==="note3").text+=" Our scout left a scoped rifle in his treehouse, "+bearingHint(CABIN,treeHouse)+" from here. Look for yellow stripes on a ladder.";
+  LORE_DEFS.find(n=>n.id==="note4").text+=" Shotguns were transferred to Depot 07, "+bearingHint(BUNKER,outpost)+" from the bunker. Follow the northern ridge to the fenced tunnel. Two raiders patrol the gate.";
   /* ---- Finalize GPU InstancedMesh Pools for ALL repeated world resources ---- */
   function _mergeSimpleCluster(parts){
     const pos=[], norm=[], uv=[];
@@ -17650,6 +18009,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           m.traverse(o=>{
             if(o.isMesh){
               o.castShadow=true; o.receiveShadow=true;
+              registerArmView(o);
               if(o.material){
                 const _sm=Array.isArray(o.material)?o.material:[o.material];
                 for(const mt of _sm){
@@ -19873,7 +20233,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Stare ---- */
   function newState(){
-    return {inv:{doubleAxe:0,metalSword:0,wood:0,stone:0,berry:0,raw:0,cooked:0,dried:0,fish:0,cookedFish:0,driedFish:0,arrow:0,parrow:0,farrow:0,torch:0,bone:0,hide:0,fur:0,herb:0,bandage:0,mush:0,toxic:0,radio:0,waterskin:0,cabinKey:0,bunkerKey:0,citadelKey:0},bottleWater:0,bottleFill:0,rawWaterDrinks:0,rawWaterT:0,tipsShown:{},
+    return {inv:{pistol:0,rifle:0,shotgun:0,round9:0,rifleAmmo:0,shell:0,doubleAxe:0,metalSword:0,wood:0,stone:0,berry:0,raw:0,cooked:0,dried:0,fish:0,cookedFish:0,driedFish:0,arrow:0,parrow:0,farrow:0,torch:0,bone:0,hide:0,fur:0,herb:0,bandage:0,mush:0,toxic:0,radio:0,waterskin:0,cabinKey:0,bunkerKey:0,citadelKey:0},bottleWater:0,bottleFill:0,rawWaterDrinks:0,rawWaterT:0,tipsShown:{},
       axe:false,pick:false,knife:false,spear:false,bow:false,rod:false,dismantleTool:false,repairTool:false,
       wTier:{axe:0,pick:0,knife:0,spear:0,bow:0,rod:0},
       dur:{axe:0,pick:0,knife:0,spear:0,bow:0,rod:0},
@@ -20126,7 +20486,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       say("⚡ DODGE!",850);
       return;
     }
-    const isMeleeEq=(heldWeapon()||S.equip==="axe"||S.equip==="pick"||S.equip==="knife"||S.equip==="spear");
+    const isMeleeEq=(heldWeapon()&&!gunInHand()||S.equip==="axe"||S.equip==="pick"||S.equip==="knife"||S.equip==="spear");
     if(blockHeld && isMeleeEq && n>=2){
       if(blockT<0.28){
         hitStopT=0.085; shake=Math.min(1,shake+.25);
@@ -20933,7 +21293,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
 
   /* ---- Echipament ---- */
   const EQ=["fist","axe","pick","knife","spear","bow","rod","torch",...PRIZE_WEAPONS];
-  const EQN={metalSword:"Metal Sword",doubleAxe:"Double Axe",fist:"Fist",axe:"Axe",pick:"Pickaxe",knife:"Knife",spear:"Spear",bow:"Bow",rod:"Fishing Rod",torch:"Torch"};
+  const EQN={pistol:"9mm",shotgun:"Shotgun",rifle:"Sniper",metalSword:"Metal Sword",doubleAxe:"Double Axe",fist:"Fist",axe:"Axe",pick:"Pickaxe",knife:"Knife",spear:"Spear",bow:"Bow",rod:"Fishing Rod",torch:"Torch"};
   const W_NAMES={
     axe:["","Stone Axe","Reinforced Axe","War Axe"],
     pick:["","Stone Pickaxe","Reinforced Pickaxe"],
@@ -20993,6 +21353,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if((S.inv[key]||0)<=0) return;
     S.heldItem=key; S.equip="item"; hbSig=""; Aud.craft();
     if(paused) togglePanel();
+    if(guns[key])return;
     say(key==="raw"?"Holding raw meat. Near a fire press X to roast · B — drop · X — store in backpack.":"Equipped in hand: "+(NAMES[key]||key)+". B — drop · X — store in backpack.",3000);
   }
   function stowHeldItem(){
@@ -21128,13 +21489,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const order=syncHotbarOrder(), active=heldWeapon()||S.equip, ammo=readyArrow();
     const html=order.map((e,i)=>{
       const pct=TOOL_DUR[e]&&S[e]?durPct(e):null;
-      const x=e==="bow"?(ammo?arrowNames[ammo]+" ×"+S.inv[arrowKeys[ammo]]:"No arrows"):e==="torch"?
+      const x=guns[e]?"×"+(S.inv[guns[e].ammo]||0):e==="bow"?(ammo?arrowNames[ammo]+" ×"+S.inv[arrowKeys[ammo]]:"No arrows"):e==="torch"?
         (S.torchT>0?Math.ceil(S.torchT)+"s":"×"+S.inv.torch):(pct!==null?pct+"%":"");
       const icon=e==="axe"&&S.steelAxe?"steelAxeItem":e;
       const label=wLabel(e);
       const durBar=pct!==null?`<div class="dur-bar" style="width:100%"><div class="dur-fill ${pct<=25?"low":pct<=55?"mid":""}" style="width:${pct}%"></div></div>`:"";
       return `<div class="hb ${active===e?"on":""}" data-eq="${e}" title="${label}${x?" · "+x:""}">
-        <div class="hb-top"><i>${(i+1)%10}</i>${dpadBadgeFor(e)}</div>
+        <div class="hb-top"><i>${"1234567890-=[]"[i]||""}</i>${dpadBadgeFor(e)}</div>
         ${ICONS[icon]?`<img alt="" data-icon="${icon}">`:""}<div class="hb-lbl">${label}</div>
         <small${e==="bow"?` data-qty="×${ammo?S.inv[arrowKeys[ammo]]:0}" data-ammo="${ammo||""}"`:""}>${x}</small>${durBar}</div>`;
     }).join("");
@@ -21204,10 +21565,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   ];
 
   /* ---- Meșteșugit ---- */
-  const NAMES={metalSword:"Guardian’s Metal Sword",doubleAxe:"Chieftain’s Double Axe",wood:"Wood",stone:"Stone",berry:"Berries",mush:"Mushrooms",raw:"Raw Meat",cooked:"Cooked Meat",dried:"Dried Meat",fish:"Raw Fish",cookedFish:"Roasted Fish",driedFish:"Dried Fish",rod:"Fishing Rod",
+  const NAMES={...ammoNames,...Object.fromEntries(gunKeys.map(k=>[k,guns[k].name])),metalSword:"Guardian’s Metal Sword",doubleAxe:"Chieftain’s Double Axe",wood:"Wood",stone:"Stone",berry:"Berries",mush:"Mushrooms",raw:"Raw Meat",cooked:"Cooked Meat",dried:"Dried Meat",fish:"Raw Fish",cookedFish:"Roasted Fish",driedFish:"Dried Fish",rod:"Fishing Rod",
     arrow:"Arrows",parrow:"Poison Arrows",farrow:"Fire Arrows",torch:"Torches",bone:"Bones",hide:"Hide",fur:"Fur",herb:"Herbs",toxic:"Red Mushrooms",bandage:"Bandages",radio:"Radio Parts",waterskin:"Leather Waterskin",cabinKey:"Cabin Key",bunkerKey:"Bunker Key",citadelKey:"Citadel Key",steelAxeItem:"Steel Axe",compassItem:"Field compass",flashlightItem:"Tactical Flashlight"};
   const ITEM_DESC={
     metalSword:"The Guardian’s metal sword. Deals 10% more damage than the Steel Axe. Equip to slash or block.",
+    pistol:"The flight officer’s sidearm. A shot hits as hard as a steel axe. Uses 9mm rounds.",
+    rifle:"A long-range rifle with a 4× scope. Deals 6 damage. Hold aim to look through the scope.",
+    shotgun:"A close-range pump shotgun. Up to twice the Steel Axe’s damage within 4 m. Loses power with distance.",
+    round9:"Pistol ammunition. Search chests or make a batch of eight at the workbench.",
+    rifleAmmo:"Sniper ammunition. Make four rounds at a workbench.",
+    shell:"Shotgun ammunition. Make four shells at a workbench.",
     doubleAxe:"The Chieftain’s double-bladed axe. Deals 20% more damage than the Steel Axe.",
     wood:"Basic material from trees and branches. Used for campfires, shelters, tools, weapons, and structures.",
     stone:"Hard stone from rocks and boulders. Essential for axes, pickaxes, knives, spears, arrows, and cauldrons.",
@@ -22308,9 +22675,24 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(!inGame)box.querySelectorAll("[data-sview]").forEach(b=>b.onclick=()=>{menuPage=b.dataset.sview;refresh();});
   }
 
+  // Small vector silhouettes stay legible at hotbar size.
+  function armsIcon(shape){
+    return "data:image/svg+xml,"+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><g transform="rotate(-30 48 48)" stroke="#211d18" stroke-width="2" stroke-linejoin="round" fill="#ab7140">${shape}</g></svg>`);
+  }
+  ICONS.pistol=armsIcon('<path d="M26 38h21l-8 37H19z"/><path fill="#788787" d="M19 23h61v16H44l-5 8H18z"/><path fill="#ccd3c6" d="M20 24h59v5H20z"/><path fill="none" stroke-width="4" d="M30 52h27V38M25 32h12"/>');
+  for(const k of ["shotgun","rifle"]){
+    ICONS[k]=armsIcon('<path d="M2 46h47v10H28L2 67z"/><path fill="#91a2a1" d="M27 43h65v6H50v8H27z"/>'+
+      (k==="rifle"?'<path fill="#738487" d="M25 29h8v3h20v-4h10v13H53v-3H33v2h-8zM40 57h9v10h-9z"/>':'<path d="M52 49h25v10H52z"/><path d="M55 51h19" stroke="#e8bc74"/>'));
+  }
+  for(const [k,col] of Object.entries({round9:"#e9c47a",shell:"#c3422c",rifleAmmo:"#c48b43"})){
+    const y=k==="round9"?33:18;
+    ICONS[k]=armsIcon([31,51].map(x=>`<g transform="translate(${x},0)"><path fill="#c88554" d="M0 ${y} Q8 ${y-26} 16 ${y}V65H0z"/><rect y="${y}" width="16" height="${68-y}" fill="${col}"/><path d="M4 ${y+3}V64" stroke="#fff2ad"/><path fill="#e3b766" d="M-1 67h18v7H-1z"/></g>`).join(""));
+  }
   // Coordinates are percentages of the open pack. Each pocket keeps its contents
   // in place even when neighboring stacks run out.
   const packPockets=[
+    [gunKeys,[35,50,65],7.5,12],
+    [gunKeys.map(k=>guns[k].ammo),[34,50,66],89,11],
     [["metalSword","doubleAxe"],[10,90],34.5,12.5],
     // Top zip, inner sleeves, and the two halves of the front organizer.
     [["cabinKey","bunkerKey","citadelKey"],[39,50,61],17.5,9.5],
@@ -22416,6 +22798,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           <button type="button" id="wbRepair" class="bcard"><b>Repair All Gear</b><small>2 wood · 1 stone → 100% durability on all tools &amp; weapons</small></button>
           <button type="button" id="wbFireArr" class="bcard"><b>Fire Arrows (×4)</b><small>3 arrows · 2 wood → double damage &amp; ignites enemies</small></button>
           <button type="button" id="wbPoisArr" class="bcard"><b>Poison Arrows (×4)</b><small>3 arrows · 2 red mushrooms → 2% HP/s for 5s · no stacking or refresh</small></button>
+          ${Object.values(guns).map(g=>`<button type="button" class="bcard" data-load="${g.ammo}"><b>${ammoNames[g.ammo]} (×${g.batch})</b><small>${Object.entries(g.cost).map(([k,n])=>n+" "+(k==="bone"&&n===1?"Bone":NAMES[k])).join(" · ")} → ${g.name}</small></button>`).join("")}
           <button type="button" id="wbQuiver" class="bcard" ${S.upg&&S.upg.quiver?"disabled":""}><b> Upgrade: Large Quiver ${S.upg&&S.upg.quiver?"(ACTIVE)":""}</b><small>3 hide · 4 wood → +15 arrows &amp; +60% bow durability</small></button>
           <button type="button" id="wbArmor" class="bcard" ${S.upg&&S.upg.armor?"disabled":""}><b> Upgrade: Reinforced Armor ${S.upg&&S.upg.armor?"(ACTIVE)":""}</b><small>5 bones · 4 stone → restores armor to 140!</small></button>
         </div>`;
@@ -22426,6 +22809,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         for(const k of ["axe","pick","knife","spear","bow","rod"]) if(S[k]) S.dur[k]=S.durMax[k]||100;
         Aud.craft(); syncHotbar(); say("All tools and weapons repaired to 100%!",2600); renderPanel();
       };
+      for(const g of Object.values(guns)){
+        panel.querySelector('[data-load="'+g.ammo+'"]').onclick=()=>{
+          if(!canAfford(g.cost)){say("Not enough materials for "+ammoNames[g.ammo]+".");return;}
+          pay(g.cost); S.inv[g.ammo]+=g.batch;
+          Aud.craft(); syncHotbar(); say("Made "+g.batch+" "+ammoNames[g.ammo]+".");
+        };
+      }
       $("wbFireArr").onclick=()=>{
         if((S.inv.arrow||0)<3||(S.inv.wood||0)<2){ say("You need 3 standard arrows and 2 wood."); return; }
         S.inv.arrow-=3; S.inv.wood-=2; S.inv.farrow=(S.inv.farrow||0)+4; S.arrowType="fire";
@@ -22881,7 +23271,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const crateHtml=crateKeys.length?crateKeys.map(k=>{
           const icSrc=ICONS[k]||(k==="steelAxeItem"?ICONS.axe:(k==="flashlightItem"?ICONS.torch:""));
           const ic=icSrc?`<img src="${icSrc}" alt="${NAMES[k]||k}">`:`<span style="font-size:22px">${k==="flashlightItem"?"🔦":k==="steelAxeItem"?"🪓":"📦"}</span>`;
-          const isRare=(k==="compassItem"||k==="radio"||k==="steelAxeItem"||k==="flashlightItem");
+          const isRare=(guns[k]||k==="compassItem"||k==="radio"||k==="steelAxeItem"||k==="flashlightItem");
           return `<button type="button" class="crate-slot ${isRare?"rare":""}" data-take="${k}" title="Take ${NAMES[k]||k}">
             <span class="bp-qty">×${cl[k]}</span>${ic}<span class="bp-name">${NAMES[k]||k}</span></button>`;
         }).join(""):`<div class="crate-empty">The chest is empty.</div>`;
@@ -23040,15 +23430,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     return best;
   }
-  const decks=[lookout,...CITADEL.towers];
+  const decks=[lookout,...CITADEL.towers,treeHouse];
   const cabinWalls=[[-2.1,2.1,-2.15,-1.86],[-2.15,-1.86,-2.1,2.1],[1.86,2.15,-2.1,2.1],[-2.1,-.83,1.86,2.15],[.83,2.1,1.86,2.15],[-1.78,1.12,-1.86,-.92]];
+  const scoutWalls=[...cabinWalls.slice(0,5),[-.55,.55,-1.76,-.96]];
   // Swept floor crossing, in each platform's local frame, including the deck edge.
   function cutsDeck(x,y,z,X,Y,Z){
     for(const t of decks){
       const level=t.topY-.04;
       if(Math.min(y,Y)>level||Math.max(y,Y)<level-.205)continue;
       const k=y===Y?0:clamp((level-y)/(Y-y),0,1);
-      const a=x+(X-x)*k-t.x,b=z+(Z-z)*k-t.z,r=t===lookout?3.62:1.32;
+      const a=x+(X-x)*k-t.x,b=z+(Z-z)*k-t.z,r=t===lookout||t===treeHouse?3.62:1.32;
       if(Math.abs(a)>r*1.42||Math.abs(b)>r*1.42)continue;
       const c=Math.cos(t.rot),s=Math.sin(t.rot);
       if(Math.abs(a*c-b*s)<r&&Math.abs(a*s+b*c)<r)return true;
@@ -23070,7 +23461,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const b=heightAt(t.disX,t.disZ);
     ascent={h:down?t.topY+.76:b,x:S.px,z:S.pz,y:S.py,time:0,down,span:Math.max(.23,dist(S.px,S.pz,down?t.topX:t.disX,down?t.topZ:t.disZ)/3.3)};
     // Exit through the front doorway or around the outside of the cabin before taking the ladder.
-    if(down&&t===lookout){
+    if(down&&(t===lookout||t===treeHouse)){
       const x=S.px-t.x,z=S.pz-t.z;
       const path=[[x,z]];
       if(Math.abs(x)<1.86&&Math.abs(z)<1.86)path.push([0,1.42]);
@@ -23195,14 +23586,26 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(!S.climbed&&!S.inBunker&&grounded){
       for(const t of decks)if(dist(t.disX,t.disZ,S.px,S.pz)<1.23&&(!bag||dist(bag.x,bag.z,S.px,S.pz)>1.4))return {type:'climb',ref:t===lookout?null:t,label:'E — Take ladder · W / S to climb'};
     }
+    if(!S.inBunker&&!S.climbed){
+      if(lakeCase.left&&S.underwater&&Math.hypot(S.px-lakeCase.x,S.pz-lakeCase.z,S.py-lakeCase.group.position.y)<2.45)
+        return {type:"crate",ref:lakeCase,label:"E — Open sunken case"};
+      if(depotCase.left&&Math.abs(S.px-outpost.x)<2.6&&S.pz>outpost.z-6.6&&dist(S.px,S.pz,depotCase.x,depotCase.z)<2.35)
+        return {type:"crate",ref:depotCase,label:"E — Open weapons locker"};
+    }
     if(S.climbed){
       if(activeTower){
+        if(activeTower===treeHouse){
+          if(highCase.left&&Math.abs(S.px-treeHouse.x)<1.83&&S.pz>treeHouse.z-1.86&&dist(S.px,S.pz,highCase.x,highCase.z)<3.1)
+            return {type:"crate",ref:highCase,label:"E — Open scout’s rifle case"};
+          if(dist(S.px,S.pz,treeHouse.topX,treeHouse.topZ)<1.05)return {type:"descend",label:"E — Climb down treehouse"};
+        }
         for(const s of savages){
           const nP=(s.embeddedProj&&s.embeddedProj.length)||0;
           if(!s.alive&&s.carcass&&(!s.looted||nP>0)&&dist(S.px,S.pz,s.x,s.z)<2.2&&Math.abs(savageBaseY(s)-S.py)<1.5){
             return {type:"savageCarcass",ref:s,label:S.equip==="knife"?"E — Harvest archer (Knife)":"E — Recover ammo · Knife to harvest"};
           }
         }
+        if(activeTower===treeHouse)return null;
         return {type:"descend",label:"E — Climb down watchtower"};
       }
       for(const e of savages)if(!e.alive&&e.carcass&&e.onTower===lookout&&(!e.looted||e.embeddedProj?.length)&&dist(e.x,e.z,S.px,S.pz)<1.65&&(S.equip==='knife'||e.embeddedProj?.length||e.role==='bunkerBoss'&&!S.bunkerKeyLooted))return {type:'savageCarcass',ref:e,label:'E — Recover gear from attacker'};
@@ -23395,7 +23798,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
     }
     for(const r of nearby(S.px,S.pz)){
-      if(r.left<=0||Math.abs(r.x-S.px)>5.5||Math.abs(r.z-S.pz)>5.5) continue;
+      if(r.gun||r.left<=0||Math.abs(r.x-S.px)>5.5||Math.abs(r.z-S.pz)>5.5) continue;
       const rad=r.col?r.col.radius:.5;
       const reach=2.7+rad;
       const gy=heightAt(r.x,r.z);
@@ -23563,7 +23966,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       r.opened=true; S.stats.crates++; Aud.craft();
       setCrateLid(r,true);
       if(r.lootGroup) r.lootGroup.visible=true;
-      const loot=supplies();
+      const loot=r.gun?{[r.gun]:1,[guns[r.gun].ammo]:guns[r.gun].batch}:supplies();
       if(r.part){ loot.radio=1; r.part=false; Aud.radio(); }
       r.loot=loot;
       const cy=r.group?r.group.position.y+.65:heightAt(r.x,r.z)+.65;
@@ -23775,6 +24178,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const k=pool.splice(Math.floor(Math.random()*pool.length),1)[0];
       rare[k]=k==='arrow'?2+Math.floor(Math.random()*2):/^(wood|stone|berry|herb)$/.test(k)?1+(Math.random()<.45?1:0):1;
     }
+    if(Math.random()<.55){
+      const g=guns[gunKeys[Math.floor(Math.random()*gunKeys.length)]];
+      rare[g.ammo]=(rare[g.ammo]||0)+1+Math.floor(Math.random()*g.batch);
+    }
     return rare;
   }
   const satchelGeo=new THREE.IcosahedronGeometry(.25,1), cordGeo=new THREE.TorusGeometry(.18,.018,5,12);
@@ -23936,7 +24343,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const altar=fires.find(f=>f.permanent);if(altar)restoreRoasts(altar,world.altar);
     // Recover a part stranded in a partially opened wild crate in a legacy save.
     if(!d.extra&&S.rescueT<0&&!S.heliDown){
-      const crates=pointCrates;
+      const crates=pointCrates.filter(r=>!r.gun);
       let missing=3-(S.inv.radio||0)-(bag?.inv.radio||0)-(BUNKER.crateObj.loot.radio||0)-crates.filter(r=>r.part||r.loot?.radio).length;
       for(const r of [CITADEL.altarCrate,...crates])if(missing>0&&r&&!r.part&&r.left>0&&!r.opened){r.part=true;if(r.radioProp)r.radioProp.visible=true;missing--;}
     }
@@ -25152,7 +25559,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
   }
   function damageAnimal(a,dmg,src,weapon=src==="melee"?S.equip:src){
-    if(src==="bow"||src==="melee"||src==="pet"||src==="trap"||src==="spikes")markCombat(a);
+    if(src==="gun"||src==="bow"||src==="melee"||src==="pet"||src==="trap"||src==="spikes")markCombat(a);
     if(a.kind==="bear"&&src!=="fire") dmg*=0.78;
     a.hp-=dmg; a.hurt=.25; a.flinchT=0.28;
     if(a.kind==="bear"&&!a.enraged&&a.hp>0&&a.hp<a.max*0.5){
@@ -25162,7 +25569,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(src!=="fire"){
       const _pInWater=S.swimming||heightAt(S.px,S.pz)<-0.60;
       if(godMode){ a.rage=0; }
-      else if(!a.tame && src==="bow" && (_pInWater || S.climbed || (a.waterFleeT||0)>0 || (a.waterRetreatT||0)>0)){
+      else if(!a.tame && (src==="bow"||src==="gun") && (_pInWater || S.climbed || (a.waterFleeT||0)>0 || (a.waterRetreatT||0)>0)){
         a.waterFleeT=9.0; a.pursuing=false; a.returningHome=true; a.rage=0;
       } else {
         a.rage=16;
@@ -25172,8 +25579,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       Aud.weaponHit(weapon);
       spawnBlood(a.group.position.x,a.group.position.y+.75*a.base,a.group.position.z,14);
     }
-    if(src==="bow"||src==="melee") hitMark();
-    if(src==="bow") gainXP("hunt",2); else if(src==="melee") gainXP("fight",2);
+    if(src==="gun"||src==="bow"||src==="melee") hitMark();
+    if(src==="bow") gainXP("hunt",2); else if(src==="melee"||src==="gun") gainXP("fight",2);
     if(a.hp<=0){
       a.alive=false; a.carcass=true; a.looted=false; a.decayAt=S.time+gameHour;a.poisonT=0;a.deathPose=0; dropEmbeddedProjOnCorpse(a);
       a.group.visible=true;
@@ -25194,7 +25601,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(a.kind==="goat") S.stats.goatKills=(S.stats.goatKills||0)+1;
       if(a.kind==="rabbit") S.stats.rabbitKills=(S.stats.rabbitKills||0)+1;
       if(src==="bow") S.stats.bowKills++;
-      if(src==="bow"||src==="melee") gainXP(src==="bow"?"hunt":"fight",a.kind==="bear"?20:a.kind==="rabbit"?3:5);
+      if(src==="gun"||src==="bow"||src==="melee") gainXP(src==="bow"?"hunt":"fight",a.kind==="bear"?20:a.kind==="rabbit"?3:5);
       const nm=a.kind==="wolf"?"a wolf":a.kind==="bear"?"the brown bear":a.kind==="boar"?"a wild boar":a.kind==="goat"?"a goat":a.kind==="rabbit"?"a rabbit":"a deer";
       if(a.isCabinGuard&&!S.cabinKeyLooted)say("Cabin Bear defeated. Take the Cabin Key from its neck.",4200);
       else say(`${src==="pet"?"Fang took down":"You took down"} ${nm}. Use a Knife nearby to harvest resources.`,3800);
@@ -25207,7 +25614,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     return floorAt(s.x,s.z)?.y??heightAt(s.x,s.z);
   }
   function damageSavage(s,dmg,src,weapon=src==="melee"?S.equip:src){
-    if(src==="bow"||src==="melee"||src==="pet"||src==="trap"||src==="spikes")markCombat(s);
+    if(src==="gun"||src==="bow"||src==="melee"||src==="pet"||src==="trap"||src==="spikes")markCombat(s);
     if((s.origCitadel||s.inCitadel)&&src!=="fire"&&src!=="poison")alarm(s);
     if(src==="pet"){ gainColtXP(5); if((S.coltLv||1)>=2) s.biteSlow=.9; dmg*=(1+((S.coltLv||1)-1)*0.25); }
     if(S.challenges&&S.challenges.includes("boss1")) dmg*=1.15;
@@ -25223,8 +25630,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       Aud.weaponHit(weapon);
       spawnBlood(s.x,savageBaseY(s)+1.05*(s.baseScale||1),s.z,15);
     }
-    if(src==="bow"||src==="melee") hitMark();
-    if(src==="bow") gainXP("hunt",2); else if(src==="melee") gainXP("fight",2);
+    if(src==="gun"||src==="bow"||src==="melee") hitMark();
+    if(src==="bow") gainXP("hunt",2); else if(src==="melee"||src==="gun") gainXP("fight",2);
     if(s.hp<=0){
       const _dieY=s.onTower?s.onTower.topY:(s.perchY!=null?s.perchY:heightAt(s.x,s.z));
       s.climbMode=null; s.climbTower=null; s.recaptureMarch=false;
@@ -25241,7 +25648,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }
       S.stats.savageKills=(S.stats.savageKills||0)+1;
       if(s.bloodRaider){ s.bloodRaider=false; checkBloodMoonCleared(); }
-      if(src==="bow"||src==="melee") gainXP(src==="bow"?"hunt":"fight",6);
+      if(src==="gun"||src==="bow"||src==="melee") gainXP(src==="bow"?"hunt":"fight",6);
       if(s.role==="boss"){
         S.inv.bone+=4; S.inv.hide+=3; S.inv.arrow+=6; S.inv.cooked+=2;
         Aud.ach();
@@ -25249,6 +25656,77 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       } else {
         const rName=s.role==="brute"?"a savage brute":s.role==="archer"?"a savage archer":"a savage";
         say((src==="pet"?`Fang took down ${rName}.`:`You took down ${rName}.`)+" Approach with a Knife to harvest resources.",3600);
+      }
+    }
+  }
+  let gunKick=0,cyclingPump=false;
+  function shotDamage(g,d,humanoid){
+    // Match a regular strike, including the fighter's bonus against human opponents.
+    if(g===guns.rifle)return g.damage;
+    const full=g.damage*(1+(lvl("fight")-1)*.15)+(humanoid?g.damage/steelAxeDamage:0);
+    return g===guns.shotgun?full*(1-smooth(4,g.range,d)):full;
+  }
+  function fireGun(g){
+    if(S.swimming||seat)return;
+    if(!S.inv[g.ammo]){
+      attackCd=.45; say("Out of "+ammoNames[g.ammo]+". Search chests or use a workbench."); return;
+    }
+    cyclingPump=g===guns.shotgun;
+    S.inv[g.ammo]--; attackCd=g.delay; gunKick=1;
+    shake=Math.max(shake,g===guns.pistol?.17:.32);
+    Aud.gunshot(S.heldItem); makeNoise(S.px,S.pz,1.8);
+    // Cast through the reticle in both cameras. Check the shooter's line separately
+    // so the third-person camera cannot shoot around cover.
+    const dir=camera.getWorldDirection(new THREE.Vector3()), p=camera.position.clone();
+    const eyeY=S.py+camH-.09;
+    const advance=Math.max(0,(S.px-p.x)*dir.x+(eyeY-p.y)*dir.y+(S.pz-p.z)*dir.z);
+    p.addScaledVector(dir,advance);
+    const targets=[],pellets=g===guns.shotgun?7:1,spread=pellets>1?.047:0;
+    function candidate(e,x,y,z,r,h,human){
+      const dx=x-p.x,dz=z-p.z;
+      if(Math.abs(dx*dir.z-dz*dir.x)>r+spread*g.range||dx*dx+dz*dz>(g.range+r+1)**2)return;
+      targets.push({e,x,y,z,r,h,human,hits:0});
+    }
+    for(const s of savages)if(s.alive&&s.group.visible){
+      const scale=s.baseScale||1;
+      candidate(s,s.x,savageBaseY(s),s.z,.45*scale,1.97*scale,true);
+    }
+    for(const a of animals)if(a.alive&&!a.tame&&a.group.visible){
+      const v=a.group.position;
+      candidate(a,v.x,v.y,v.z,.74*a.base,1.84*a.base,false);
+    }
+    const clear=()=>hasLineOfSight(S.px,eyeY,S.pz,p.x,p.y,p.z);
+    // One centre pellet and an outer ring. Combine impacts before applying
+    // health loss, so a single shell awards experience and alerts the group once.
+    const origin=p.clone(),ray=dir.clone();
+    for(let i=0;i<pellets;i++){
+      if(i){
+        const angle=i*Math.PI/3;
+        ray.set(Math.cos(angle)*spread,Math.sin(angle)*spread,-1).normalize().applyQuaternion(camera.quaternion);
+      }
+      p.copy(origin);
+      trace();
+    }
+    for(const a of targets)if(a.hits){
+      const dmg=shotDamage(g,Math.hypot(a.x-S.px,a.z-S.pz,a.y-S.py),a.human)*a.hits/pellets;
+      if(dmg>0)(a.human?damageSavage:damageAnimal)(a.e,dmg,"gun",S.heldItem);
+    }
+    function trace(){
+      for(let t=.12;t<=g.range;t+=.12){
+        p.addScaledVector(ray,.12);
+        if(p.y<=heightAt(p.x,p.z)+.05||projectileHitsSolid(p.x,p.y,p.z)){
+          if(clear())sparks.burst(p.x,p.y,p.z,pellets===1?6:2);
+          return;
+        }
+        if(hitsHorn(p)&&clear()){
+          warHorn.visible=false; Aud.chop(); hitMark(); sparks.burst(p.x,p.y,p.z,24);
+          say("War horn destroyed. The citadel can no longer sound the alarm.",3500);return;
+        }
+        for(const a of targets){
+          if(p.y<a.y||p.y>a.y+a.h||(p.x-a.x)**2+(p.z-a.z)**2>a.r*a.r)continue;
+          if(clear())a.hits++;
+          return;
+        }
       }
     }
   }
@@ -25279,6 +25757,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       return;
     }
     if(S.equip==="rod"){ attackCd=.35; castOrReelRod(); return; }
+    if(gunInHand()){fireGun(gunInHand());return;}
     if(S.equip==="bow"){ shoot(); return; }
     attackCd=(S.equip==="knife"?.38:(S.equip==="spear"?.46:.5)); swingMode=(S.equip==="spear"||S.equip==="knife")?"thrust":"vert"; swing=1;
     const fx=-Math.sin(S.yaw), fz=-Math.cos(S.yaw);
@@ -25286,7 +25765,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const reach=S.equip==="spear"?(3.4+spT*.36):2.8, fl=lvl("fight");
     const prize=heldWeapon();
     const prizeMultiplier=prize==="doubleAxe"?1.2:prize==="metalSword"?1.1:1;
-    const steelAxeDamage=4.2;
+
     const baseDmg=prize?steelAxeDamage:S.equip==="spear"?([0,2.1,3.4,5.2][spT]||2):S.equip==="axe"?([0,1.6,2.6,steelAxeDamage][axT]||1.5):S.equip==="knife"?([0,1.5,2.4][knT]||1.4):S.equip==="pick"?1.5:1;
     let dmg=baseDmg*(1+(fl-1)*.15);
     const crit=Math.random()<.05+.05*(fl-1)+((prize||(S.equip==="axe"&&axT>=3)) ? .15 : 0); if(crit) dmg*=2;
@@ -25553,12 +26032,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(py>deckY&&py<deckY+1.18&&Math.abs(px-TOWER.x)<2.2&&Math.abs(pz-TOWER.z)<2.2){
       for(const w of cabinWalls)if(px>=TOWER.x+w[0]&&px<=TOWER.x+w[1]&&pz>=TOWER.z+w[2]&&pz<=TOWER.z+w[3])return true;
     }
+    if(py>=treeHouse.topY&&py<treeHouse.topY+2.6&&Math.abs(px-treeHouse.x)<2.2&&Math.abs(pz-treeHouse.z)<2.2){
+      const u=px-treeHouse.x,v=pz-treeHouse.z;
+      for(const [a,b,c,d] of scoutWalls)if(u>=a&&u<=b&&v>=c&&v<=d)return true;
+    }
     for(const r of nearby(px,pz)){
       const rx=px-r.x, rz=pz-r.z;
       if(rx>3.2||rx<-3.2||rz>3.2||rz<-3.2) continue;
       if(r.type==="crate"){
         if(rx*rx+rz*rz>0.78) continue;
-        const gy=(r._gy!==undefined)?r._gy:(r._gy=heightAt(r.x,r.z));
+        const gy=(r._gy!==undefined)?r._gy:(r._gy=r.group.position.y);
         if(py>=gy-.05&&py<=gy+.98) return true;
         continue;
       }
@@ -26256,7 +26739,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const d=godMode&&!a.tame?Infinity:viewD;
       const openReach=d>5.5||clearPath(ax,az,S.px,S.pz,.08);
       const groundContact=openReach&&Math.abs(S.py-a.group.position.y)<1.6;
-      g.visible=!S.inBunker&&(a.tame||viewD<(a.isCabinGuard||a.kind==="bear"?140:a.kind==="rabbit"?70:a.kind==="goat"?90:100));
+      g.visible=!S.inBunker&&(a.tame||gunInHand()===guns.rifle&&viewD<135||viewD<(a.isCabinGuard||a.kind==="bear"?140:a.kind==="rabbit"?70:a.kind==="goat"?90:100));
       if(!g.visible&&viewD>110&&!a.rage&&!a.chase&&!a.tame&&!a.burning&&!a.fireVisT&&!a.isCabinGuard){
         dt+=a._aiDt||0;if(dt<.12){a._aiDt=dt;continue;}
       }else dt+=a._aiDt||0;
@@ -26909,7 +27392,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const g=s.group; s.cd-=dt; s.hurt=Math.max(0,s.hurt-dt); s.aggro=Math.max(0,s.aggro-dt); s.chase=false;
       if(!godMode&&S.blood&&s.bloodRaider){ s.aggro=Math.max(s.aggro,14); s.lastSeenX=S.px; s.lastSeenZ=S.pz; s.investigateT=Math.max(s.investigateT||0,14); }
       const _citOcc=s.inCitadel&&s.perchY==null&&s.guardZone!=="gate"&&!s.chase&&s.aggro<=0;
-      g.visible=!S.inBunker&&(dist(s.x,s.z,S.px,S.pz)<(_citOcc?58:(s.inCitadel?92:(s.role==="boss"||s.role==="bunkerBoss"?130:92))));
+      g.visible=!S.inBunker&&(dist(s.x,s.z,S.px,S.pz)<(_citOcc?58:(s.inCitadel?92:(s.role==="boss"||s.role==="bunkerBoss"?130:(gunInHand()===guns.rifle?135:92)))));
       /* Atingerea focului aprinde sălbaticul — arde până la moarte */
       const hitFire=fires.find(f=>f.life>0&&!f.permanent&&dist(s.x,s.z,f.x,f.z)<1.12);
       if(!elevated(s)&&hitFire&&!s.burning){
@@ -27756,7 +28239,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(idx%4===0&&idx>0) S.stats.winters++;
     animals.forEach(a=>{ if(!a.alive&&!a.tame&&!a.carcass&&!a.isCabinGuard&&(a.kind!=="bear"||Math.random()<.5)) reviveAnimal(a); });
     savages.forEach(s=>{ if(!s.origCitadel&&s.role!=="bunkerBoss")s.max=14+3*idx; if(!s.alive&&!s.origCitadel&&!s.carcass&&s.role!=="bunkerBoss") reviveSavage(s,s.homeX,s.homeZ); });
-    resources.forEach(r=>{ if(r.type==="crate"&&r.left<=0){ r.part=false; restoreResource(r); } });
+    resources.forEach(r=>{ if(r.type==="crate"&&!r.gun&&r.left<=0){ r.part=false; restoreResource(r); } });
     if(idx>(settings.best||0)){ settings.best=idx; saveSettings(); }
     achQueue.push([`Day ${idx+1}`,`Survived ${idx} ${idx===1?"day":"days"}`,idx%4===3?"WINTER arrives — bitter cold":"the forest grows more dangerous"]);
     if(idx%4===3) say("Winter has arrived. Snow falls and the cold bites to the bone.",4500);
@@ -28615,6 +29098,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const m=playerModel,g=m.group;
     g.visible=true;g.position.set(x,y,z);g.rotation.set(0,yaw,0);
     if(!m.glb)return;
+    gunMount.visible=false;showArmView(false);
     for(const part of m.boneArmorParts||[])part.visible=false;
     for(const key in m.glbWeaps){const o=m.glbWeaps[key];if(o?.isObject3D)o.visible=false;}
     m.glb.visible=true;m.glb.position.set(0,0,0);m.glb.rotation.set(0,Math.PI,0);
@@ -29707,6 +30191,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(cutRoots.size)renewTrees();
     const phase=(S.time/DAY)%1, e=Math.sin(phase*Math.PI*2), night=e<.05;
     const D=DIFFS[S.diff]||DIFFS.normal;
+    if(attackCd<=0||gunInHand()!==guns.shotgun)cyclingPump=false;
+    gunKick=Math.max(0,gunKick-dt*5.4);
     attackCd-=dt; wolfWarn-=dt; intCd-=dt; toastT-=dt;
     if(toastT<=0) toastEl.classList.remove("show");
     if(hitT>0){ hitT-=dt; if(hitT<=0) crossEl.classList.remove("hit"); }
@@ -29793,7 +30279,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(window._updateGroundDetail) window._updateGroundDetail(S.px, S.pz);
     if(hitStopT>0){ hitStopT=Math.max(0,hitStopT-dt); dt*=0.12; }
     dodgeCd=Math.max(0,dodgeCd-dt);
-    const isMeleeForBlk=(heldWeapon()||S.equip==="axe"||S.equip==="pick"||S.equip==="knife"||S.equip==="spear");
+    const isMeleeForBlk=(heldWeapon()&&!gunInHand()||S.equip==="axe"||S.equip==="pick"||S.equip==="knife"||S.equip==="spear");
     blockHeld=!!(aiming&&isMeleeForBlk&&!climbState&&!S.swimming);
     if(blockHeld) blockT+=dt; else blockT=0;
     const dodgeStep=12.5*Math.min(dt,dodgeT);
@@ -29920,9 +30406,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(!jumpingOver){
           lx=clamp(lx,-half,half); lz=clamp(lz,-half,half);
           /* Pereți solizi ai cabinei de sus a foișorului de extracție (intrare liberă pe +Z între -0.56 și +0.56) */
-          if(!ct){
+          if(!ct||ct===treeHouse){
             const pr=0.28;
-            const walls=cabinWalls;
+            const walls=ct===treeHouse?scoutWalls:cabinWalls;
             for(let pass=0;pass<2;pass++){
               for(const [x0,x1,z0,z1] of walls){
                 const cx=clamp(lx,x0,x1), cz=clamp(lz,z0,z1);
@@ -30250,8 +30736,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const wSt=S.bottleFill>0?(S.bottleWater===2?`clean ${Math.round(S.bottleFill)}%`:`unboiled ${Math.round(S.bottleFill)}%`):"empty";
       hint.textContent=gpActive?`RT — Drink (${wSt}) · B — Drop · X — Backpack`:`Click — Drink (${wSt}) · E — Store in backpack`; hint.style.display="block";
     }
+    else if(gunInHand()&&!aiming&&!S.swimming&&!climbState&&!seat){
+      const g=gunInHand();
+      hint.textContent=(gpActive?"LT Aim · RT Fire":"Right click Aim · Click Fire")+"  |  "+ammoNames[g.ammo]+" ×"+S.inv[g.ammo];
+      hint.style.display="block";
+    }
     else if(heldWeapon()){
-      if(S.heldItem==="metalSword"&&!aiming)hint.style.display="none";
+      if(gunInHand()||S.heldItem==="metalSword"&&!aiming)hint.style.display="none";
       else {hint.textContent=(gpActive?"RT":"Click")+" — Attack ("+NAMES[S.heldItem]+")";hint.style.display="block";}
     }
     else if(S.equip==="item"&&S.heldItem){
@@ -30300,17 +30791,22 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     walkBlend+=(((ladderWalk||moving&&grounded&&!S.swimming&&!climbState)?1:0)-walkBlend)*Math.min(1,dt*9);
     const bob=climbState&&!ladderWalk?(Math.sin(climbPhase)*.035):(moving&&grounded&&!S.climbed?Math.sin(bobT)*(S.crouch?.022:.042):0);
     const sx=(Math.random()-.5)*shake*.08, sy=(Math.random()-.5)*shake*.08;
+    const equippedGun=!S.swimming&&!climbState&&!sleepAnim&&!buildMode&&!seat&&gunInHand();
+    const scoped=aiming&&equippedGun===guns.rifle;
+    crossEl.classList.toggle("scoped",scoped);
+    gunMount.visible=!!equippedGun;
     if(thirdPerson){
-      let camDist=aiming?1.80:2.30, shOff=.42;
+      let camDist=aiming?1.80:2.30, shOff=equippedGun?.59:.42;
       const cy_=Math.cos(S.yaw), sy_=Math.sin(S.yaw), cp_=Math.cos(S.pitch), sp_=Math.sin(S.pitch);
       const pivY=S.py+(S.crouch?1.18:1.56)-.43*sitBlend;
       const inCab=!S.inBunker&&insideCabin(S.px,S.pz);
       const room=!S.inBunker&&floorAt(S.px,S.pz);
-      const inTowerCab=!S.inBunker&&(S.climbed||climbState&&ascent?.down)&&!activeTower&&Math.abs(S.px-TOWER.x)<2.1&&Math.abs(S.pz-TOWER.z)<2.1;
+      const cabinDeck=activeTower===treeHouse?treeHouse:lookout;
+      const inTowerCab=!S.inBunker&&(S.climbed||climbState&&ascent?.down)&&(!activeTower||activeTower===treeHouse)&&Math.abs(S.px-cabinDeck.x)<2.1&&Math.abs(S.pz-cabinDeck.z)<2.1;
       const nearSh=!S.inBunker&&!inCab&&!inTowerCab?shelters.find(s=>dist(S.px,S.pz,s.x,s.z)<2.35):null;
       if(inTowerCab) camDist=Math.min(camDist, 1.35);
       /* Dacă ești sub un tavan și te uiți în jos, trage camera automat mai aproape ca să nu treacă prin acoperiș */
-      const roofCeil=devFly?Infinity:S.inBunker?(bunkerFloorY+3.00):inCab?(cabinY+3.08):room?.roof&&pivY<room.y+EAVE&&!inHatch(room,S.px,S.pz)?room.y+EAVE-.18:inTowerCab?(deckY+2.55):(nearSh?(heightAt(nearSh.x,nearSh.z)+1.92):1e9);
+      const roofCeil=devFly?Infinity:S.inBunker?(bunkerFloorY+3.00):inCab?(cabinY+3.08):room?.roof&&pivY<room.y+EAVE&&!inHatch(room,S.px,S.pz)?room.y+EAVE-.18:inTowerCab?(cabinDeck.topY+2.55):(nearSh?(heightAt(nearSh.x,nearSh.z)+1.92):1e9);
       const rawUp=pivY-sp_*camDist+.14;
       if(roofCeil<1e8 && rawUp>roofCeil && sp_<-0.05){
         const maxD=Math.max(0.75, (roofCeil-pivY-0.14)/(-sp_));
@@ -30350,9 +30846,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         ty=clamp(ty, cabinY+0.62, cabinY+3.08);
         camera.position.set(tx,ty,tz);
       } else if(inTowerCab){
-        tx=clamp(tx, TOWER.x-1.78, TOWER.x+1.78);
-        tz=clamp(tz, TOWER.z-1.78, Math.abs(S.px-TOWER.x)<0.80 ? (TOWER.z+2.48) : (TOWER.z+1.78));
-        ty=clamp(ty, deckY+.41, deckY+2.55);
+        tx=clamp(tx, cabinDeck.x-1.78, cabinDeck.x+1.78);
+        tz=clamp(tz, cabinDeck.z-1.78, Math.abs(S.px-cabinDeck.x)<0.80 ? (cabinDeck.z+2.48) : (cabinDeck.z+1.78));
+        ty=clamp(ty, cabinDeck.topY+.41, cabinDeck.topY+2.55);
         camera.position.set(tx,ty,tz);
       } else if(nearSh){
         const sg=heightAt(tx,tz);
@@ -30360,12 +30856,12 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         camera.position.set(tx,ty,tz);
       } else {
         // Retract the chase camera before it passes through a wall or ceiling.
-        if(houses.length){
+        if(houses.length||dist(S.px,S.pz,outpost.x,outpost.z)<20){
           const dx=tx-S.px,dy=ty-pivY,dz=tz-S.pz;
           for(let j=1;j<=16;j++){
             const k=j/16,x=S.px+dx*k,y=pivY+dy*k,z=S.pz+dz*k;
             const f=floorAt(x,z);
-            if((f?.roof&&pivY<f.y+EAVE&&y>=f.y+EAVE-.18&&!inHatch(f,x,z))||nearBoxes(x,z).some(b=>b!==seat?.o.cols[0]&&b.house&&y<=b._gy+b.h+.14&&
+            if((f?.roof&&pivY<f.y+EAVE&&y>=f.y+EAVE-.18&&!inHatch(f,x,z))||nearBoxes(x,z).some(b=>b!==seat?.o.cols[0]&&(b.house||b.depot)&&y<=b._gy+b.h+.14&&
               Math.abs((x-b.x)*b.cos-(z-b.z)*b.sin-b.cx)<b.hx+.14&&Math.abs((x-b.x)*b.sin+(z-b.z)*b.cos-b.cz)<b.hz+.14)){
               tx=S.px+dx*(k-.0625);ty=pivY+dy*(k-.0625);tz=S.pz+dz*(k-.0625);break;
             }
@@ -30404,7 +30900,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     if(S.mind<20) camera.rotation.z+=Math.sin(elapsed*1.3)*.035*(20-S.mind)/20;
     const isAimFov=aiming&&(S.equip==="bow"||S.equip==="spear")&&!S.swimming&&!climbState;
-    const targetFov=activeBaseFov()+(canRun?7:0)-(S.crouch?3:0)-(isAimFov?11:0)+(S.mind<15?Math.sin(elapsed*2)*3:0);
+    const targetFov=aiming&&equippedGun?activeBaseFov()/equippedGun.zoom:activeBaseFov()+(canRun?7:0)-(S.crouch?3:0)-(isAimFov?11:0)+(S.mind<15?Math.sin(elapsed*2)*3:0);
     fov+=(targetFov-fov)*Math.min(1,dt*6);
     if(Math.abs(camera.fov-fov)>.02){ camera.fov=fov; camera.updateProjectionMatrix(); }
     const returningDog=pet();
@@ -30417,7 +30913,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     hand.visible=!useTrueFP&&!useFpBow&&!climbState&&!thirdPerson;
     /* Actualizare model 3D jucător (Soldier.glb în 3PS și True First-Person; viewmodel dedicat la înot și arc 1PS) */
     if(playerModel.group){
-      playerModel.group.visible=thirdPerson||useTrueFP;
+      showArmView(useTrueFP&&!!equippedGun);
+      playerModel.group.visible=!scoped&&(thirdPerson||useTrueFP);
       if(playerModel.bones.head) playerModel.bones.head.scale.setScalar(useTrueFP?0.00001:1);
       if(playerModel.bones.neck) playerModel.bones.neck.scale.setScalar(useTrueFP?0.00001:1);
       if(thirdPerson||useTrueFP){
@@ -30427,13 +30924,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         let targetYaw=S.yaw+Math.PI;
         if(toLip)targetYaw=ascent.walkYaw;else if(climbState) targetYaw=activeTower?activeTower.faceYaw:Math.PI;
         else if(S.swimming) targetYaw=swimVelocity>.12?Math.atan2(playerVx,playerVz):playerFaceYaw;
-        else if(useTrueFP||bowDraw||aiming) targetYaw=S.yaw+Math.PI;
+        else if(useTrueFP||equippedGun||bowDraw||aiming) targetYaw=S.yaw+Math.PI;
         else if(moving&&swing<=.01&&Math.hypot(dx,dz)>.05) targetYaw=Math.atan2(dx,dz);
         let dYaw=targetYaw-playerFaceYaw;
         while(dYaw>Math.PI) dYaw-=Math.PI*2;
         while(dYaw<-Math.PI) dYaw+=Math.PI*2;
         if(S.swimming) playerFaceYaw+=clamp(dYaw*swimEase,-5*dt,5*dt);
-        else playerFaceYaw+=useTrueFP?dYaw:dYaw*Math.min(1,dt*(bowDraw?18:12));
+        else playerFaceYaw+=useTrueFP||equippedGun?dYaw:dYaw*Math.min(1,dt*(bowDraw?18:12));
         playerModel.group.position.set(S.px,S.py,S.pz);
         playerModel.group.rotation.y=seat?seat.o.rot:playerFaceYaw;
         if(thirdPerson&&chill>0&&!godMode){
@@ -30642,7 +31139,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               setBoneCharBasis(bn[side+'Foot'],legDir(toe),legBack(toe),w);
             }
           }
-          if(useTrueFP&&!climbState&&!S.swimming){
+          if(!equippedGun&&useTrueFP&&!climbState&&!S.swimming){
             const fpPitch=clamp(S.pitch,-0.75,0.65);
             if(bn.rArm&&!bowPose&&swing<=.01&&!(aiming&&eq3==="spear")&&spearThrowAnim<=.01){
               rotChar(bn.rArm,1,0,0,-0.68-fpPitch*0.55);
@@ -30656,7 +31153,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               if(bn.lFore) rotChar(bn.lFore,1,0,0,-0.42);
             }
           }
-          if(bowPose&&!useTrueFP&&bn.lArm&&bn.rArm){
+          if(equippedGun&&bn.rHand&&bn.lHand){
+            poseFirearm(bn,solveLimbCharIK,setBoneCharBasis,useTrueFP);
+            if(scoped)camera.position.set(S.px,S.py+camH-.09,S.pz);
+          }else if(bowPose&&!useTrueFP&&bn.lArm&&bn.rArm){
             /* 3PS Archery via analytical 2-bone IK: left palm holds grip, right fingers pull nock directly to cheek */
             const pull=drawHeld?drawPower:(aiming?0.72:(swing>0.01?0.05:0.18));
             const aimP=bowDraw?clamp(S.pitch,-0.52,0.52):0;
@@ -30880,7 +31380,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
             if(gw.dismantle) gw.dismantle.visible=!climbState&&!S.swimming&&eq3==="dismantle";
             if(gw.flashlight) gw.flashlight.visible=false;
             gw.roast.visible=false;
-            gw.item.visible=!climbState&&!S.swimming&&eq3==="item"&&!!S.heldItem;
+            gw.item.visible=!equippedGun&&!climbState&&!S.swimming&&eq3==="item"&&!!S.heldItem;
             if(gw.item.visible) syncHeldItemMeshes(S.heldItem);
           }
           if(fishing.active&&fishing.line&&fishing.bobber){
@@ -30930,7 +31430,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           if(playerModel.boneArmorParts){
             const hasArmor=S.armor>0;
             for(const ap of playerModel.boneArmorParts){
-              ap.visible=hasArmor&&!(useTrueFP&&ap.userData.hideInFP);
+              ap.visible=hasArmor&&!(useTrueFP&&equippedGun)&&!(useTrueFP&&ap.userData.hideInFP);
             }
           }
         } else {
@@ -31028,7 +31528,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     torchM.visible=!hideToolSwim&&eq==="torch";
     flashM.visible=false;
     roastM.visible=false;
-    heldItemM.visible=!hideToolSwim&&eq==="item"&&!!S.heldItem;
+    heldItemM.visible=!(hasGlbPlayer&&equippedGun)&&!hideToolSwim&&eq==="item"&&!!S.heldItem;
     if(heldItemM.visible) syncHeldItemMeshes(S.heldItem);
     fist.visible=hideToolSwim||eq==="fist";
     if(bowM.visible){
@@ -31196,6 +31696,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(window._shCullT>0.38){
       window._shCullT=0; syncUltraRTShadows(S.px, S.pz);
       for(let si=0;si<sublogs.length;si++){ const sl=sublogs[si]; if(sl&&sl.group&&sl.left>0) sl.group.visible=!S.inBunker&&dist(sl.x,sl.z,S.px,S.pz)<64; }
+      for(const g of armorySites)g.visible=!S.inBunker&&dist(g.position.x,g.position.z,S.px,S.pz)<155;
       for(const rc of pointCrates)if(rc.group)rc.group.visible=!S.inBunker&&dist(rc.x,rc.z,S.px,S.pz)<115;
     }
     hudTimer+=dt;
@@ -31277,7 +31778,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     const slot=Math.round(clamp(safeNumber(targetSlot,settings.slot),1,3));
     try{
       localStorage.setItem(slotKey(slot),JSON.stringify({
-        worldId,layout:oldValley?1:2,manualSave:true,savedAt:Date.now(),S:seat?{...S,px:seat.x,pz:seat.z}:S,platform:packTower(),extra:saveWorld(),res:resources.map(packResource),
+        depotGuards:true,worldId,layout:oldValley?1:2,manualSave:true,savedAt:Date.now(),S:seat?{...S,px:seat.x,pz:seat.z}:S,platform:packTower(),extra:saveWorld(),res:resources.map(packResource),
         forestTimber:sublogs.filter(l=>l.isForestLog).map(l=>l.left),
         timber:sublogs.filter(l=>!l.isForestLog&&l.left>0).map(l=>[l.x,l.z,l.group.rotation.y,l.left]),
         furnishings:furnishings.map(o=>[o.id,o.x,o.z,o.rot,o.inv,o.fire?.life,o.fire?.roasts.map(packRoast),o.id==="shelf"?ensureShelfSlots(o):null]),
@@ -31511,7 +32012,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       r.hasPart=false;
       r.part=false;
       restoreResource(r);
-      if(r!==CITADEL.altarCrate && !r.isCitadelAltar) wildCrates.push(r);
+      if(!r.gun&&r!==CITADEL.altarCrate && !r.isCitadelAltar) wildCrates.push(r);
     }
     if(CITADEL.altarCrate){
       CITADEL.altarCrate.hasPart=true;
@@ -31526,6 +32027,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
   }
   function resetWorld(){
+    showArmView(false);
+    gunMount.visible=false; gunKick=0;cyclingPump=false; crossEl.classList.remove("scoped");
     groundMarks.clear();
     if(sleepAnim)thirdPerson=sleepAnim.prev3P;
     releaseInputs();
@@ -31780,6 +32283,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         }
         if(a.tame&&a.alive)a.group.position.y=Number.isFinite(v[13])?Math.max(v[13],dogSurfaceY(v[2],v[3],v[13])):Math.max(a.group.position.y,dogSurfaceY(v[2],v[3],a.group.position.y));
       });
+      // Older saves put up to two citadel reinforcements directly after the forest patrols.
+      if(!d.depotGuards){
+        for(const list of [d.sv,d.extra?.savages,d.platform?.hostiles])
+          if(Array.isArray(list)&&list.length>baseRoster-2)list.splice(baseRoster-2,0,null,null);
+      }
       for(let i=baseRoster;Array.isArray(d.sv)&&i<Math.min(baseRoster+2,d.sv.length);i++){
         addReserve(CITADEL.x+(i===baseRoster?-8:8),CITADEL.z);
       }
@@ -32053,7 +32561,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 2.2</small>`;
+      <small class="menu-version">Version: Beta 2.3</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
@@ -32326,10 +32834,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     else if(e.code==="KeyL"){ if(S.flashlight){ S.flashOn=!S.flashOn; Aud.craft(); say(S.flashOn?"Tactical Flashlight: ON":"Tactical Flashlight: OFF",1600); } else say("You don't have the Tactical Flashlight yet (search the underground Bunker).",2200); }
     else if(e.code==="KeyZ"||(e.code==="ControlLeft"&&!S.swimming)) toggleCrouch();
     else if(e.code==="KeyB") cycleBuild();
+    else if(["Minus","Equal","BracketLeft","BracketRight"].includes(e.code)&&!e.ctrlKey&&!e.metaKey){
+      const item=syncHotbarOrder()[10+["Minus","Equal","BracketLeft","BracketRight"].indexOf(e.code)];
+      if(item)equip(item);
+    }
     else if(/^Digit[0-9]$/.test(e.code)){ const o=syncHotbarOrder(), idx=(+e.code.slice(5)+9)%10; if(o[idx]) equip(o[idx]); }
   });
   addEventListener("keyup",e=>{ keys[e.code]=false; if(e.code==="KeyE") interactHeld=false; });
   function releaseInputs(){
+    crossEl.classList.remove("scoped");
     for(const k in keys)keys[k]=false;
     interactPressed=interactHeld=mouseAim=mouseDown=aiming=drawHeld=blockHeld=false;
     drawPower=blockT=gpMove.x=gpMove.y=0;
@@ -32357,6 +32870,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(intentionalUnlock){intentionalUnlock=false;return}
     if(!shot&&!coarse&&running&&!paused&&!ended&&document.pointerLockElement!==canvas) togglePanel("settings");
   });
+  const aimSensitivity=()=>settings.sens/(aiming&&gunInHand()?.zoom||1);
   let mouseDown=false;
   canvas.addEventListener("contextmenu",e=>e.preventDefault());
   addEventListener("wheel",e=>{ if(running&&!paused&&buildMode){ rotateBuild(e.deltaY>0?1:-1); } },{passive:true});
@@ -32390,7 +32904,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(shot)return;
     if(!running||paused) return;
     if(document.pointerLockElement===canvas||mouseDown){
-      const k=.0023*settings.sens;
+      const k=.0023*aimSensitivity();
       S.yaw-=e.movementX*k; S.pitch=clamp(S.pitch-e.movementY*k,-1.45,1.45);
       vmSwayX=clamp(vmSwayX-e.movementX*0.0014,-0.06,0.06);
       vmSwayY=clamp(vmSwayY+e.movementY*0.0012,-0.05,0.05);
@@ -32405,7 +32919,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(!running||paused) return;
     for(const t of e.changedTouches){
       if(t.identifier===lookId){
-        const k=.005*settings.sens;
+        const k=.005*aimSensitivity();
         S.yaw-=(t.clientX-lx)*k; S.pitch=clamp(S.pitch-(t.clientY-ly)*k,-1.45,1.45);
         lx=t.clientX; ly=t.clientY;
       }
@@ -32844,7 +33358,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     gpMove.y=-gpAxis(ax1,0.16);
     const lookX=gpAxis(ax2,0.14), lookY=gpAxis(ax3,0.14);
     if(lookX!==0||lookY!==0){
-      const ls=2.4*settings.sens*dt;
+      const ls=2.4*aimSensitivity()*dt;
       S.yaw-=lookX*ls;
       S.pitch=clamp(S.pitch-lookY*ls*0.78,-1.45,1.45);
     }
