@@ -6866,6 +6866,12 @@ const PropAssets=(()=>{
      const mats=Array.isArray(o.material)?o.material:[o.material];
      mats.forEach(mt=>{
       if(!mt) return;
+      // These two tiny transmissive surfaces trigger a second opaque scene
+      // render (also in the lake). The lantern has separate alpha glass.
+      if(coarse && mt.transmission>0 && (key==="lantern"||key==="generator")){
+       mt.transmission=0;
+       if(key==="generator"){mt.transparent=true;mt.opacity=.38;mt.depthWrite=false;}
+      }
       if(mt.envMapIntensity!==undefined) mt.envMapIntensity=0.72;
       if(mt.roughness!==undefined) mt.roughness=Math.max(0.22, mt.roughness);
      });
@@ -6933,6 +6939,7 @@ const PropAssets=(()=>{
     }
    });
    holder.add(obj);
+   if(key==="militaryCrate")holder.userData.crateSize=b2.getSize(new THREE.Vector3());
    if(opts.onReady) opts.onReady(obj,holder);
   });
   return holder;
@@ -10666,6 +10673,17 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     };
     mat.customProgramCacheKey=()=>rock?"stonePatina-sn2":"barkPatina-sn2";
   }
+  // The forward shader sees all landmark bulbs, even across the valley.
+  // Skip attenuation, shadows and the BRDF outside the light's exact cutoff.
+  // Keep a constant light count so walking past a lamp never recompiles shaders.
+  THREE.ShaderChunk.lights_fragment_begin=THREE.ShaderChunk.lights_fragment_begin
+    .replace("getPointLightInfo( pointLight, geometryPosition, directLight );",`
+      {
+        vec3 deltaToPoint = pointLight.position - geometryPosition;
+        if (any(notEqual(pointLight.color, vec3(0.0))) &&
+            (pointLight.distance <= 0.0 || dot(deltaToPoint,deltaToPoint) < pointLight.distance*pointLight.distance)) {
+          $&`)
+    .replace("RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );","$& } }");
   const dryLighting=THREE.ShaderChunk.lights_fragment_begin.replace(
     'getSpotLightInfo( spotLight, geometryPosition, directLight );',
     '$&\ndirectLight.color /= 1.0 + 0.137 * max(max(directLight.color.r,directLight.color.g),directLight.color.b);');
@@ -10746,23 +10764,9 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     m.updateMatrix();m.matrixAutoUpdate=false;
     m.updateMatrixWorld(true);m.matrixWorldAutoUpdate=false;
   }
-  let lastLodX=-9999,lastLodZ=-9999,lastTier=-1;
   function updateForestLOD(){
-    const tier=GFX_PRESETS[settings.gfx].tier;
-    fernReach.value=ENVIRONMENT.ground.fernReach[tier];
+    fernReach.value=ENVIRONMENT.ground.fernReach[GFX_PRESETS[settings.gfx].tier];
     for(const m of fernPatches){const b=m.boundingSphere;if(b)m.visible=!S.inBunker&&b.center.distanceTo(camera.position)<b.radius+fernReach.value;}
-    if(Math.abs(camera.position.x-lastLodX)+Math.abs(camera.position.z-lastLodZ)<5&&tier===lastTier)return;
-    lastLodX=camera.position.x;lastLodZ=camera.position.z;lastTier=tier;
-    for(const m of rtForestMeshes){
-      const c=m.userData._shCenter;if(!c)continue;
-      const geo=m.userData.nearGeo??=m.geometry;
-      if(!geo.userData.far)continue;
-      const d=Math.hypot(c.x-lastLodX,c.z-lastLodZ)-c.r;
-      const near=d<ENVIRONMENT.ground.treeDetail[tier];
-      m.geometry=near?geo:geo.userData.far;
-      if(geo.userData.far===distantPine)m.material=near?M.needle:pineLOD;
-      if(geo.userData.far===distantOak)m.material=near?oakMat:oakLOD;
-    }
   }
 
   // Keep the original chunk matrices and indices for chopping, regrowth and LOD.
@@ -10781,12 +10785,19 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     const bound=new THREE.Sphere();
     const clipPlanes=new Float64Array(24);
     let nextId=1;
+    // Beyond 220 m small branch cylinders fall below a pixel on tablets.
+    // Keep the original bark UVs and taper on the distant trunk silhouettes.
+    const horizon=new Map();
+    if(coarse){
+      horizon.set(G.trunk,new THREE.CylinderGeometry(.028,.40,12.5,5,1,true));
+      horizon.set(G.decidTrunk,new THREE.CylinderGeometry(.16,.42,7.6,5,1,true).translate(0,3.8,0));
+    }
     const sources=rtForestMeshes.concat(fernPatches);
     if(rockInstances)sources.push(rockInstances);
     for(const source of sources){
       scene.remove(source);
       if(!source.boundingSphere)source.computeBoundingSphere();
-      for(const geo of [source.geometry,source.geometry.userData.far]){
+      for(const geo of [source.geometry,source.geometry.userData.far,horizon.get(source.geometry)]){
         if(!geo)continue;
         if(!geo.boundingSphere)geo.computeBoundingSphere();
         if(!groups.has(geo)){
@@ -10795,6 +10806,9 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         }
         groups.get(geo).capacity+=source.count;
       }
+      const group=groups.get(source.geometry);
+      group.far=groups.get(source.geometry.userData.far);
+      group.horizon=groups.get(horizon.get(source.geometry));
       chunks.push({source,base:0,version:-1,geo:null,bounds:new Float32Array(source.count*4)});
     }
     if(fernPatches.length){
@@ -10836,6 +10850,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       for(let i=0;i<m.count;i++){
         m.getMatrixAt(i,matrix);
         bound.copy(c.geo.boundingSphere);
+        if(c.geo.userData.far)bound.union(c.geo.userData.far.boundingSphere);
         // Maximum displacement of the wind shader, before instance scale.
         if(m.material!==M.trunk&&m!==rockInstances)bound.radius+=1;
         bound.applyMatrix4(matrix);
@@ -10847,6 +10862,9 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     const groupList=Array.from(groups.values());
     function pack(frustum,shadow,eye){
       const tier=GFX_PRESETS[settings.gfx].tier;
+      // A single 92 m chunk used to promote every tree within its radius
+      // to full detail. Select in the existing packing loop for each view.
+      const treeRange2=ENVIRONMENT.ground.treeDetail[tier]**2;
       const detailRange2=ENVIRONMENT.ground.fernDetail[tier]**2;
       const reach2=(fernReach.value+1)**2;
       const pl0=frustum.planes[0], pl1=frustum.planes[1], pl2=frustum.planes[2];
@@ -10881,7 +10899,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       }
       // Preserve front-to-back drawing within each material, including depth ties.
       if(!shadow&&visible.length>1)visible.sort((a,b)=>a.z-b.z);
-      const ex=eye?eye.x:0, ey=eye?eye.y:0, ez=eye?eye.z:0;
+      const ex=eye?eye.x:camera.position.x, ey=eye?eye.y:0, ez=eye?eye.z:camera.position.z;
       for(let vi=0;vi<visible.length;vi++){
         const c=visible[vi], m=c.source;
         if(c.geo!==m.geometry||c.version!==m.instanceMatrix.version)refreshBounds(c);
@@ -10903,7 +10921,11 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
                p5x*x+p5y*y+p5z*z+p5w<-r) continue;
           }
           let b=batchView;
-          if(isFern){
+          if(g.far){
+            const dx=x-ex,dz=z-ez,d2=dx*dx+dz*dz;
+            if(!shadow&&g.horizon&&d2>220*220)b=g.horizon.view;
+            else if(d2>treeRange2)b=shadow?g.far.shadow:g.far.view;
+          }else if(isFern){
             const dx=x-ex, dy=y-ey, dz=z-ez, dist2=dx*dx+dy*dy+dz*dz;
             if(dist2>reach2)continue;
             if(hasDetailFern && dist2<detailRange2) b=detailView;
@@ -10936,6 +10958,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       }
     }
     return {
+      invalidate(){_lastWasMain=false;},
       prepareView(cam,crop){
         if(!crop){
           const tier=GFX_PRESETS[settings.gfx].tier, bunk=!!S.inBunker;
@@ -11596,15 +11619,60 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   // is visible. Cache bounds once and leave light sources and moving foliage alone.
   const detailGroups=[], detailMeshes=[], hiddenDetails=[];
   const singleSampleCanvas=renderer.getContext().getContextAttributes()?.antialias===false;
+  // These are static scenery only. Interactive crates and ladders have
+  // separate groups. Keep UVs, tangent frames and local transforms intact.
+  function batchDetailProps(root){
+    const groups=new Map(), crates=[];
+    const inv=new THREE.Matrix4().copy(root.matrixWorld).invert(), local=new THREE.Matrix4();
+    for(const holder of root.children){
+      if(holder.userData.crateSize)crates.push(holder);
+      holder.traverse(o=>{
+        if(!o.isMesh||o.isSkinnedMesh||o.isInstancedMesh||o.customDepthMaterial||
+           o.material.transparent||o.material.transmission||Array.isArray(o.material))return;
+        if(coarse&&holder.userData.crateSize)o.castShadow=false;
+        const key=o.geometry.id+"|"+o.material.id+"|"+o.castShadow+"|"+o.receiveShadow;
+        if(!groups.has(key))groups.set(key,[]);
+        groups.get(key).push(o);
+      });
+    }
+    for(const list of groups.values()){
+      if(list.length<2)continue;
+      const first=list[0],draw=new THREE.InstancedMesh(first.geometry,first.material,list.length);
+      draw.castShadow=first.castShadow;draw.receiveShadow=first.receiveShadow;
+      for(let i=0;i<list.length;i++){
+        draw.setMatrixAt(i,local.multiplyMatrices(inv,list[i].matrixWorld));
+        list[i].removeFromParent();
+      }
+      root.add(draw);
+    }
+    // Cast a single box per supply crate instead of rendering all of its
+    // hinges, planks and fasteners again in the sun and moon maps.
+    if(coarse&&crates.length){
+      const caster=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),M.wood,crates.length);
+      caster.castShadow=true;caster.layers.set(1);
+      const size=new THREE.Vector3();
+      crates.forEach((holder,i)=>{
+        size.copy(holder.userData.crateSize);
+        local.makeScale(size.x,size.y,size.z).setPosition(0,size.y*.5,0);
+        caster.setMatrixAt(i,local.premultiply(holder.matrix));
+      });
+      root.add(caster);
+    }
+    root.updateMatrixWorld(true);
+  }
   function cacheDetailBounds(){
     for(const root of detailGroups){
       root.updateMatrixWorld(true);
+      batchDetailProps(root);
       root.traverse(o=>{
         if(!o.isMesh || o.customDepthMaterial || o.layers.mask!==1)return;
         const box=new THREE.Box3().setFromObject(o);
         if(box.isEmpty())return;
         o.matrixAutoUpdate=false;
         o.matrixWorldAutoUpdate=false;
+        // A shadow texel spans about 5 cm on mobile Ultra. Skip tiny
+        // radio fittings and lamp internals in the shadow pass only.
+        if(coarse && box.getSize(new THREE.Vector3()).lengthSq()<.04)o.castShadow=false;
         detailMeshes.push({mesh:o,box,glass:o.material.transmission>0});
       });
     }
@@ -19475,6 +19543,11 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   for(const list of [animals,savages,CITADEL.workers])for(const e of list)e.group.updateMatrixWorld=updateActorMatrices;
   for(const f of lakeFish)f.g.updateMatrixWorld=updateActorMatrices;
+  // Off-range loot and logs can contain entire hierarchies. Resume updates
+  // as soon as they reappear, including their lids, contents and shake.
+  for(const r of resources)if(r.type==="crate"&&r.group)r.group.updateMatrixWorld=updateActorMatrices;
+  for(const l of sublogs)l.group.updateMatrixWorld=updateActorMatrices;
+  for(const g of armorySites)g.updateMatrixWorld=updateActorMatrices;
   for(const group of [heli,heliFallback,bunkerRoomGroup,planeWreckGroup,terrain,tower,cabinGroup,citadelGroup,...landmarkGroups])
     group.updateMatrixWorld=updateActorMatrices;
   function updateRiggedAnim(ent, dt, spd, isDead, cinematic=false){
@@ -34929,7 +35002,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     camera.rotation.set(S.pitch,yw,0);
     updateSky(simNow);
-    lastLodX=-9999; lastLodZ=-9999;
+    forestBatches.invalidate();
     renderer.shadowMap.needsUpdate=true;
   }
   async function prepareNewGameDuringStory(seq){
@@ -35154,7 +35227,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 3.8</small>`;
+      <small class="menu-version">Version: Beta 3.9</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
