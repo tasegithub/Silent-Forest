@@ -19015,11 +19015,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       makeSavage(cx,cz,s===1?"brute":"archer",{guardZone:"depot",patrol:{cx,cz,r:.8,dir:s}});
     }
   }
-  // Keep the two legacy save slots after the depot guards, in the normal GLB loading pass.
+  // Preserve the first two warrior slots for saves from earlier raids.
   const baseRoster=savages.length;
   const garrison=savages.filter(s=>s.inCitadel);
-  const reserves=[-1,1].map(side=>{
-    const s=makeSavage(CITADEL.x+side*8,CITADEL.z,"warrior",{origCitadel:true,inCitadel:true});
+  const reserves=Array.from({length:20},(_,i)=>{
+    const role=["warrior","warrior","brute","archer"][i%4];
+    const a=CITADEL.gateAng+i*Math.PI*2/20;
+    const s=makeSavage(CITADEL.x+Math.sin(a)*9,CITADEL.z+Math.cos(a)*9,role,{origCitadel:true,inCitadel:true});
+    s.arrivalAngle=a;
     s.alive=s.group.visible=false;
     return s;
   });
@@ -29477,10 +29480,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   function muster(s){
     const c=CITADEL;
     let score=-Infinity,bx,bz;
-    for(let j=0;j<48;j++){
-      const a=c.gateAng+(Math.random()-.5)*2.3,r=c.r+30+Math.random()*36;
+    // Give each fighter a sector. Widen only when terrain blocks that approach.
+    const sector=2*Math.PI/reserves.length;
+    for(let j=0;j<72;j++){
+      if(j===48&&Number.isFinite(bx))break;
+      const a=s.arrivalAngle+(Math.random()-.5)*sector*(j<48?.85:3);
+      const r=c.r+24+Math.random()*36;
       const x=c.x+Math.sin(a)*r,z=c.z+Math.cos(a)*r;
       if(Math.hypot(x,z)>RADIUS-10||!walkable(x,z,.64)||dist(x,z,S.px,S.pz)<23)continue;
+      if(reserves.some(other=>other.alive&&dist(x,z,other.x,other.z)<4))continue;
       const weight=forestDensityAt(x,z)+Math.random()*.18;
       if(weight>score){score=weight;bx=x;bz=z;}
     }
@@ -29491,16 +29499,13 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function march(s,dt){
     const c=CITADEL,nx=Math.sin(c.gateAng),nz=Math.cos(c.gateAng);
-    const offset=s.stage===0?4.4:-4.4;
-    const tx=c.gateX+nx*offset,tz=c.gateZ+nz*offset;
+    // An interior destination lets gateGuide route every approach around the walls.
+    const tx=c.gateX-nx*4.4,tz=c.gateZ-nz*4.4;
     if(dist(s.x,s.z,tx,tz)<1.35){
-      s.stage++;s.route=null;
-      if(s.stage>1){
-        s.recaptureMarch=false;
-        if(!godMode){
-          s.huntT=65;s.aggro=65;s.provokedT=40;
-          s.lastSeenX=S.px;s.lastSeenZ=S.pz;s.investigateT=60;s._losT=0;
-        }
+      s.route=null;s.recaptureMarch=false;
+      if(!godMode){
+        s.huntT=65;s.aggro=65;s.provokedT=40;
+        s.lastSeenX=S.px;s.lastSeenZ=S.pz;s.investigateT=60;s._losT=0;
       }
     }
     const p=waypointFor(s,s.x,s.z,tx,tz,.54,dt);
@@ -35650,7 +35655,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 4.2</small>`;
+      <small class="menu-version">Version: Beta 4.3</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
