@@ -9425,6 +9425,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       if(cullGround)cullGround(water);
       const reflected=reflectLake(water);
       scheduleSunShadow(reflected);
+      selectTerrain(false);
       forestBatches.prepareView(camera);
       forestBatches.prepareShadows();
       cullDetails(true,usePost||singleSampleCanvas,mirrorMat,canvas.width,canvas.height);
@@ -10375,7 +10376,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   }
   function sprayGeometry(seed,pine,far){
     const rand=seededRandom(seed),P=[],U=[],N=[],I=[],outline=far&&coarse?[]:null;
-    const add=(x,y,z,az,len,w,drop,bank,inner=false)=>{
+    const skyline=outline?[]:null;
+    const add=(x,y,z,az,len,w,drop,bank,inner=false,tip=false)=>{
       const ca=Math.cos(az),sa=Math.sin(az),off=P.length/3;
       const slices=far?1:2;
       for(let j=0;j<=slices;j++){
@@ -10388,7 +10390,11 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           N.push(v.x,v.y,v.z);U.push((s+1)/2,t);
         }
         if(j){let q=off+2*j;I.push(q-2,q-1,q,q,q-1,q+1)}
-        if(j&&outline&&!inner)outline.push(off,off+1,off+2,off+2,off+1,off+3);
+        if(j&&outline&&!inner){
+          // At the skyline retain alternate radial sprays and the full pine tip.
+          if((outline.length/6)%2===0||tip)skyline.push(off,off+1,off+2,off+2,off+1,off+3);
+          outline.push(off,off+1,off+2,off+2,off+1,off+3);
+        }
       }
     };
     if(pine){
@@ -10403,7 +10409,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           if(!far&&rand()<.66)add(.18*L*Math.cos(az),y-.05,.18*L*Math.sin(az),az,.74*L,L*.27,D-.13*L,rand()>.5?1.08:-1.08);
         }
       }
-      for(let m=0;m<5;m++)add(0,11.4,0,m*1.26,.55,.72,1.9,0);
+      for(let m=0;m<5;m++)add(0,11.4,0,m*1.26,.55,.72,1.9,0,false,true);
     }else{
       for(let i=0;i<(far?24:56);i++){
         const a=i*2.39996,y=6.75+rand()*3.65,r=(3.3-Math.max(0,y-8.4)*1.28)*Math.sqrt(rand());
@@ -10423,6 +10429,10 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       for(const name in g.attributes)silhouette.setAttribute(name,g.attributes[name]);
       silhouette.setIndex(outline);
       g.userData.silhouette=silhouette;
+      const distant=new THREE.BufferGeometry();
+      for(const name in g.attributes)distant.setAttribute(name,g.attributes[name]);
+      distant.setIndex(skyline);
+      g.userData.skyline=distant;
     }
     g.setIndex(I);g.computeBoundingSphere();return g;
   }
@@ -10810,31 +10820,35 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     let nextId=1;
     // Beyond 220 m small branch cylinders fall below a pixel on tablets.
     // Keep the original bark UVs and taper on the distant trunk silhouettes.
-    const horizon=new Map();
+    const horizon=new Map(),skyline=new Map();
     if(coarse){
       horizon.set(G.trunk,new THREE.CylinderGeometry(.028,.40,12.5,5,1,true));
       horizon.set(G.decidTrunk,new THREE.CylinderGeometry(.16,.42,7.6,5,1,true).translate(0,3.8,0));
       for(const geo of G.crown)horizon.set(geo,distantPine.userData.silhouette);
       horizon.set(G.decidCanopy,distantOak.userData.silhouette);
+      for(const geo of G.crown)skyline.set(geo,distantPine.userData.skyline);
+      skyline.set(G.decidCanopy,distantOak.userData.skyline);
     }
     const sources=rtForestMeshes.concat(fernPatches);
     if(rockInstances)sources.push(rockInstances);
     for(const source of sources){
       scene.remove(source);
       if(!source.boundingSphere)source.computeBoundingSphere();
-      for(const geo of [source.geometry,source.geometry.userData.far,horizon.get(source.geometry)]){
+      for(const geo of [source.geometry,source.geometry.userData.far,horizon.get(source.geometry),skyline.get(source.geometry)]){
         if(!geo)continue;
         if(!geo.boundingSphere)geo.computeBoundingSphere();
         if(!groups.has(geo)){
-          const leaf=geo===horizon.get(source.geometry)?source.geometry.userData.far:geo;
+          const horizonOnly=geo===horizon.get(source.geometry)||geo===skyline.get(source.geometry);
+          const leaf=horizonOnly?source.geometry.userData.far:geo;
           const material=leaf===distantPine?pineLOD:leaf===distantOak?oakLOD:source.material;
-          groups.set(geo,{geo,material,horizonOnly:geo===horizon.get(source.geometry),depth:source.material===oakMat?oakDepth:source.customDepthMaterial,fern:fernPatches.includes(source),capacity:0});
+          groups.set(geo,{geo,material,horizonOnly,depth:source.material===oakMat?oakDepth:source.customDepthMaterial,fern:fernPatches.includes(source),capacity:0});
         }
         groups.get(geo).capacity+=source.count;
       }
       const group=groups.get(source.geometry);
       group.far=groups.get(source.geometry.userData.far);
       group.horizon=groups.get(horizon.get(source.geometry));
+      group.skyline=groups.get(skyline.get(source.geometry));
       chunks.push({source,base:0,version:-1,geo:null,bounds:new Float32Array(source.count*4)});
     }
     if(fernPatches.length){
@@ -10890,9 +10904,13 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       const tier=GFX_PRESETS[settings.gfx].tier;
       // A single 92 m chunk used to promote every tree within its radius
       // to full detail. Select in the existing packing loop for each view.
-      const treeRange2=ENVIRONMENT.ground.treeDetail[tier]**2;
-      // Keep full distant crowns for a zoomed-in view.
-      const crownRange2=(360*Math.max(1,camera.projectionMatrix.elements[5]*.7))**2;
+      // A mobile mirror is only 224–512 pixels wide. Reserve full sprays
+      // for nearby reflections and scale both distant levels with zoom.
+      const mirror=coarse&&eye===reflectionCamera.position;
+      const zoom=Math.max(1,camera.projectionMatrix.elements[5]*.7);
+      const treeRange2=Math.min(ENVIRONMENT.ground.treeDetail[tier],mirror?25*zoom:Infinity)**2;
+      const crownRange2=((mirror?90:235)*zoom)**2;
+      const skylineRange2=((mirror?165:395)*zoom)**2;
       const detailRange2=ENVIRONMENT.ground.fernDetail[tier]**2;
       const reach2=(fernReach.value+1)**2;
       const pl0=frustum.planes[0], pl1=frustum.planes[1], pl2=frustum.planes[2];
@@ -10951,7 +10969,8 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
           let b=batchView;
           if(g.far){
             const dx=x-ex,dz=z-ez,d2=dx*dx+dz*dz;
-            if(!shadow&&g.horizon&&d2>(m.material===M.trunk?220*220:crownRange2))b=g.horizon.view;
+            if(!shadow&&g.skyline&&d2>skylineRange2)b=g.skyline.view;
+            else if(!shadow&&g.horizon&&d2>(m.material===M.trunk?220*220:crownRange2))b=g.horizon.view;
             else if(d2>treeRange2)b=shadow?g.far.shadow:g.far.view;
           }else if(isFern){
             const dx=x-ex, dy=y-ey, dz=z-ez, dist2=dx*dx+dy*dy+dz*dz;
@@ -11368,27 +11387,63 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
   const terrain = new THREE.Group();
   terrain.renderOrder=-1;
   scene.add(terrain);
-  // Share attributes and normals between contiguous 50×50-cell patches.
-  // Independent bounds also accelerate flashlight intersection tests.
-  {
-    const idx=terrainGeo.index.array,pt=new THREE.Vector3();
-    for(let iz=0;iz<terrainCells;iz+=50)for(let ix=0;ix<terrainCells;ix+=50){
-      const patch=new THREE.BufferGeometry(),bbox=new THREE.Box3(),indices=new Uint32Array(50*50*6);
-      for(const name in terrainGeo.attributes)patch.setAttribute(name,terrainGeo.attributes[name]);
-      for(let z=0;z<=50;z++){
+  // Cull small patches without turning each one into a draw. Both views
+  // share the original vertices, normals and diagonals. Keep separate index
+  // buffers so a reflection never invalidates the main camera's selection.
+  const selectTerrain=(()=>{
+    const patches=[],pt=new THREE.Vector3(),idx=terrainGeo.index.array;
+    const side=10,size=side*side*6;
+    for(let iz=0;iz<terrainCells;iz+=side)for(let ix=0;ix<terrainCells;ix+=side){
+      const box=new THREE.Box3(),indices=new Uint32Array(size);
+      for(let z=0;z<=side;z++){
         const row=((iz+z)*terrainCells+ix)*6;
-        if(z<50)indices.set(idx.subarray(row,row+300),z*300);
-        for(let x=0;x<=50;x++)bbox.expandByPoint(pt.fromBufferAttribute(pos,(iz+z)*terrainStride+ix+x));
+        if(z<side)indices.set(idx.subarray(row,row+side*6),z*side*6);
+        for(let x=0;x<=side;x++)box.expandByPoint(pt.fromBufferAttribute(pos,(iz+z)*terrainStride+ix+x));
       }
-      patch.setIndex(new THREE.BufferAttribute(indices,1));
-      patch.boundingBox=bbox;patch.boundingSphere=bbox.getBoundingSphere(new THREE.Sphere());
-      const tile=mesh(patch,terrainMat,terrain,false);
-      lockBatch(tile);
-      tile.receiveShadow=true;
-      // Terrain vertices and patch bounds are already in world space.
-      tile.intersectsFrustum=frustum=>frustum.intersectsBox(bbox);
+      patches.push({box,indices,center:box.getCenter(new THREE.Vector3())});
     }
-  }
+    function view(){
+      const geo=new THREE.BufferGeometry();
+      for(const name in terrainGeo.attributes)geo.setAttribute(name,terrainGeo.attributes[name]);
+      geo.setIndex(new THREE.BufferAttribute(new Uint32Array(idx.length),1).setUsage(THREE.DynamicDrawUsage));
+      return {geo,slots:[]};
+    }
+    const main=view(),mirror=view(),draw=mesh(main.geo,terrainMat,terrain,false);
+    draw.receiveShadow=true;draw.frustumCulled=false;lockBatch(draw);
+    const orderEye=new THREE.Vector3(Infinity,0,0);
+    const byDistance=(a,b)=>a.center.distanceToSquared(orderEye)-b.center.distanceToSquared(orderEye);
+    return reflected=>{
+      if(!terrain.visible)return;
+      // Keep the expensive ground shader front-to-back. Reorder only after
+      // crossing a patch so small movements can reuse the packed indices.
+      if(orderEye.distanceToSquared(camera.position)>(side*terrainStep)**2){
+        orderEye.copy(camera.position);
+        patches.sort(byDistance);
+      }
+      const frustum=reflected?reflectionFrustum:mirFrustum;
+      const {geo,slots}=reflected?mirror:main;
+      const p=camera.position,check=!reflected&&p.y>surfaceY(p.x,p.z)+.25;
+      let n=0,first=patches.length,last=-1;
+      for(let i=0;i<patches.length;i++){
+        const patch=patches[i];
+        if(!frustum.intersectsBox(patch.box)||(check&&!aboveTerrain(patch.box,.1)))continue;
+        if(slots[n]!==patch){
+          slots[n]=patch;
+          geo.index.array.set(patch.indices,n*size);
+          if(n<first)first=n;
+          last=n;
+        }
+        n++;
+      }
+      if(last>=0){
+        geo.index.clearUpdateRanges();
+        geo.index.addUpdateRange(first*size,(last-first+1)*size);
+        geo.index.needsUpdate=true;
+      }
+      geo.setDrawRange(0,n*size);
+      draw.geometry=geo;
+    };
+  })();
 
   /* ---- Lac AAA cu hartă de normale procedurală fără cusături ---- */
   function makeWaterNormal(){
@@ -11689,6 +11744,36 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     }
     root.updateMatrixWorld(true);
   }
+  // Cluster fixed prop vertices only for distant views. Reuse the source
+  // texture coordinates, normals and winding, dropping collapsed triangles.
+  const propLods=new Map(),simplifiedProps=[];
+  function propLod(geo){
+    if(!coarse||!geo.index||geo.index.count<900||geo.groups.length)return null;
+    if(propLods.has(geo))return propLods.get(geo);
+    if(!geo.boundingBox)geo.computeBoundingBox();
+    const box=geo.boundingBox,p=geo.attributes.position,scale=12/box.getSize(new THREE.Vector3()).length();
+    const cells=new Map(),ids=new Uint32Array(p.count),indices=[];
+    for(let i=0;i<p.count;i++){
+      const key=Math.round((p.getX(i)-box.min.x)*scale)+16*Math.round((p.getY(i)-box.min.y)*scale)+256*Math.round((p.getZ(i)-box.min.z)*scale);
+      if(!cells.has(key))cells.set(key,i);
+      ids[i]=cells.get(key);
+    }
+    const src=geo.index.array;
+    for(let i=0;i<src.length;i+=3){
+      const a=ids[src[i]],b=ids[src[i+1]],c=ids[src[i+2]];
+      if(a!==b&&b!==c&&c!==a)indices.push(a,b,c);
+    }
+    let lod=null;
+    if(indices.length>=12&&indices.length<src.length*.65){
+      lod=new THREE.BufferGeometry();
+      for(const name in geo.attributes)lod.setAttribute(name,geo.attributes[name]);
+      lod.setIndex(indices);
+      if(!geo.boundingSphere)geo.computeBoundingSphere();
+      lod.boundingSphere=geo.boundingSphere;
+    }
+    propLods.set(geo,lod);
+    return lod;
+  }
   function cacheDetailBounds(){
     // The static merger bakes transforms into the root's local space.
     // Only register its fixed direct children, never doors or animated props.
@@ -11713,7 +11798,9 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         // A shadow texel spans about 5 cm on mobile Ultra. Skip tiny
         // radio fittings and lamp internals in the shadow pass only.
         if(coarse && box.getSize(new THREE.Vector3()).lengthSq()<.04)o.castShadow=false;
-        detailMeshes.push({mesh:o,box,glass:o.material.transmission>0});
+        const glass=o.material.transmission>0;
+        const lod=!glass&&!o.material.transparent?propLod(o.geometry):null;
+        detailMeshes.push({mesh:o,box,glass,lod,original:o.geometry});
       });
     }
   }
@@ -11739,6 +11826,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
     const p=camera.position;
     const checkGround=main && terrain.visible && p.y>surfaceY(p.x,p.z)+.25;
     if(checkGround&&!terrainEye.equals(p)){terrainEye.copy(p);terrainEpoch++;}
+    const lodRange=(main?145:65)*Math.max(1,camera.projectionMatrix.elements[5]*.7);
     for(const detail of detailMeshes){
       const {mesh,box,glass}=detail;
       if(detail.root&&!detail.root.visible)continue;
@@ -11747,12 +11835,17 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
         // The sun and moon also see layer 1, so off-camera shadows survive.
         mesh.layers.set(1);
         hiddenDetails.push(mesh);
+      }else if(detail.lod&&box.distanceToPoint(p)>lodRange){
+        mesh.geometry=detail.lod;
+        simplifiedProps.push(detail);
       }
     }
   }
   function restoreDetails(){
     for(const m of hiddenDetails)m.layers.set(0);
     hiddenDetails.length=0;
+    for(const detail of simplifiedProps)detail.mesh.geometry=detail.original;
+    simplifiedProps.length=0;
   }
 
   // A terrain cross-section must hide the entire box, including its top edge.
@@ -12034,6 +12127,7 @@ for(const ev of ['keydown','pointerdown','pointerup','click'])window.addEventLis
       lake.visible=false;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=false;
       const crop=limitMirror(w,h);
       reflectionFrustum.setFromProjectionMatrix(crop);
+      selectTerrain(true);
       forestBatches.prepareView(cam,crop);
       cullDetails(false,true,waterU.uMirrorVP.value,w,h);
       renderer.setRenderTarget(mirrorRT);renderer.render(scene,cam);waterU.tMirror.value=mirrorRT.texture;
@@ -35498,7 +35592,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 4.0</small>`;
+      <small class="menu-version">Version: Beta 4.1</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
