@@ -13658,7 +13658,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       repel(s.x,s.z,bodyRadius(s));
     }
     if(!deck){
-      for(const w of CITADEL.workers||[])repel(w.x,w.z,.46);
+      for(const w of CITADEL.workers||[])if(w.alive&&!w.escaped)repel(w.x,w.z,.46);
       for(const a of animals){
         if(!(a.alive||a.carcass)||!a.group)continue;
         const p=a.group.position;
@@ -18165,7 +18165,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const w={
         role, group:g, x:p0.x, z:p0.z, homeX:p0.x, homeZ:p0.z,
         stations, stIdx:0, waitT:2.2+Math.random()*2,
-        fleeing:false, fleeX:b1x, fleeZ:b1z,
+        alive:true, hp:6, max:6, fleeing:false, escaped:false,
         animSpd:0, yaw:0, workPhase:0, fxCd:0,
         glb:null, mixer:null, glbActs:null, curAnim:null, atkAnimT:0, animLockT:0
       };
@@ -19015,6 +19015,15 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       makeSavage(cx,cz,s===1?"brute":"archer",{guardZone:"depot",patrol:{cx,cz,r:.8,dir:s}});
     }
   }
+  // Keep the two legacy save slots after the depot guards, in the normal GLB loading pass.
+  const baseRoster=savages.length;
+  const garrison=savages.filter(s=>s.inCitadel);
+  const reserves=[-1,1].map(side=>{
+    const s=makeSavage(CITADEL.x+side*8,CITADEL.z,"warrior",{origCitadel:true,inCitadel:true});
+    s.alive=s.group.visible=false;
+    return s;
+  });
+  const humanTargets=savages.concat(CITADEL.workers);
   function bearingHint(from,to){
     const dx=to.x-from.x,dz=to.z-from.z;
     return Math.round(Math.hypot(dx,dz))+" m at "+((Math.round(Math.atan2(dx,-dz)*180/Math.PI)+360)%360)+"°";
@@ -26965,6 +26974,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     return {remains:remains.map(b=>[b.x,b.z,b.y,b.items]),animals:animals.map(actorData),savages:savages.map(actorData),
       projectiles:[...stuckProj,...arrows].map(packProjectile),
       citadelWeapons:CITADEL.weaponPickups.map(w=>w.taken),
+      raid:{reservesCalled,repopulateAt,
+        workers:CITADEL.workers.map(w=>({x:w.x,z:w.z,hp:w.hp,fleeing:w.fleeing,escaped:w.escaped,
+          fleeX:w.fleeX,fleeZ:w.fleeZ,decayAt:w.decayAt,poisonT:w.poisonT,stIdx:w.stIdx}))},
       drops:drops.map(({kind,meta,inBunker,x,y,z,vx,vy,vz,settled,isBait,group})=>
         ({kind,meta,inBunker,x,y,z,vx,vy,vz,settled,isBait,yaw:group.rotation.y})),
       weatherTimer,hornCD,hornBroken:!warHorn.visible,cabin:CABIN.crateObj.loot,bunker:BUNKER.crateObj.loot,
@@ -26988,6 +27000,19 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     defSpikes.forEach((t,i)=>t.cd=world.spikes?.[i]||0);
     weatherTimer=world.weatherTimer??weatherTimer;hornCD=world.hornCD||0;warHorn.visible=!world.hornBroken;
+    const raid=world.raid;
+    reservesCalled=raid?.reservesCalled??(d.sv?.length>baseRoster);
+    repopulateAt=raid?.repopulateAt||0;
+    // Only the new raid format uses slot 6 for pending forest arrivals.
+    reserves.forEach((s,i)=>s.reclaimT=raid?(world.savages?.[baseRoster+i]?.[6]||0):0);
+    CITADEL.workers.forEach((w,i)=>{
+      const data=raid?.workers?.[i];if(!data)return;
+      w.x=data.x;w.z=data.z;w.hp=data.hp;w.alive=w.hp>0;
+      w.fleeing=data.fleeing;w.escaped=data.escaped;w.fleeX=data.fleeX;w.fleeZ=data.fleeZ;
+      w.decayAt=data.decayAt;w.poisonT=data.poisonT;w.stIdx=data.stIdx;
+      w.group.position.set(w.x,heightAt(w.x,w.z),w.z);
+      w.group.visible=!w.escaped&&(w.alive||w.decayAt>S.time);
+    });
     const altar=fires.find(f=>f.permanent);if(altar)restoreRoasts(altar,world.altar);
     // Recover a part stranded in a partially opened wild crate in a legacy save.
     if(!d.extra&&S.rescueT<0&&!S.heliDown){
@@ -28286,13 +28311,14 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
   }
   function damageSavage(s,dmg,src,weapon=src==="melee"?S.equip:src){
     if(src==="gun"||src==="bow"||src==="melee"||src==="pet"||src==="trap"||src==="spikes")markCombat(s);
+    if(s.stations||s.origCitadel)evacuateWorkers();
     if((s.origCitadel||s.inCitadel)&&src!=="fire"&&src!=="poison")alarm(s);
     if(src==="pet"){ gainColtXP(5); if((S.coltLv||1)>=2) s.biteSlow=.9; dmg*=(1+((S.coltLv||1)-1)*0.25); }
     if(S.challenges&&S.challenges.includes("boss1")) dmg*=1.15;
     s.hp-=dmg; s.hurt=.25; s.flinchT=src==="pet"?.10:.28; s.aiState="Alert";
     if(src!=="fire"){
       const _pInWater=S.swimming||heightAt(S.px,S.pz)<-0.60;
-      if(godMode){ s.aggro=0; }
+      if(godMode||s.stations){ s.aggro=0; }
       else if((src==="bow"||src==="gun") && _pInWater && s.role!=="archer"&&s.role!=="boss"&&s.role!=="bunkerBoss" && s.perchY==null){
         s.waterFleeT=8.5; s.aggro=0; s.investigateT=0;
       } else {
@@ -28309,7 +28335,10 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       const _dieY=s.onTower?s.onTower.topY:(s.perchY!=null?s.perchY:heightAt(s.x,s.z));
       s.climbMode=null; s.climbTower=null; s.recaptureMarch=false;
       s.alive=false; s.carcass=true; s.looted=false; s.decayAt=S.time+gameHour;s.poisonT=0;s.deathPose=0; dropEmbeddedProjOnCorpse(s);
-      if(s.origCitadel)s.reclaimT=600;
+      if(s.stations){
+        s.carcass=false;
+        poseWorker(s,null,0);
+      }else if(s.inCitadel)callReserves();
       s.group.visible=true;
       if(s.glbActs&&s.glbActs.death){
         s.group.rotation.z=0;
@@ -28319,6 +28348,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         s.group.rotation.z=Math.PI/2;
         s.group.position.set(s.x,_dieY+.24,s.z);
       }
+      if(s.stations)return;
       S.stats.savageKills=(S.stats.savageKills||0)+1;
       if(s.bloodRaider){ s.bloodRaider=false; checkBloodMoonCleared(); }
       if(src==="gun"||src==="bow"||src==="melee") gainXP(src==="bow"?"hunt":"fight",6);
@@ -28397,7 +28427,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(Math.abs(dx*dir.z-dz*dir.x)>r+spread*g.range||dx*dx+dz*dz>(g.range+r+1)**2)return;
       targets.push({e,x,y,z,human,hits:0});
     }
-    for(const s of savages)if(s.alive&&s.group.visible){
+    for(const s of humanTargets)if(s.alive&&!s.escaped&&s.group.visible){
       const scale=s.baseScale||1;
       candidate(s,s.x,savageBaseY(s),s.z,1.1*scale,true);
     }
@@ -28532,8 +28562,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       return;
     }
     let bestSav=null, bestSavD=99;
-    for(const s of savages){
-      if(!s.alive) continue;
+    for(const s of humanTargets){
+      if(!s.alive||s.escaped) continue;
       const sy=savageBaseY(s);
       if(Math.abs(sy-S.py)>1.65||cutsDeck(S.px,S.py+1,S.pz,s.x,sy+1,s.z)) continue;
       const d=dist(S.px,S.pz,s.x,s.z);
@@ -28883,8 +28913,8 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
           }
         }
         if(embedded) break;
-        for(const sv of savages){
-          if(!sv.alive) continue;
+        for(const sv of humanTargets){
+          if(!sv.alive||sv.escaped) continue;
           const factor=impactFactor(sv,projectileStart,p);
           if(factor){
             const svBaseY=savageBaseY(sv);
@@ -29164,12 +29194,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       }else a.collar.position.set(0,.58,.30);
     }
   }
-  const baseRoster=savages.length;
-  function addReserve(x,z){
-    const s=makeSavage(x,z,"warrior",{origCitadel:true,inCitadel:true,guardZone:"courtyard"});
-    s.group.updateMatrixWorld=updateActorMatrices;
-    return s;
-  }
   // Active real seconds are separate from capped movement dt and skipped world time.
   function tickVenom(e,seconds){
     if(!e.alive||!(e.poisonT>0))return;
@@ -29382,10 +29406,51 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     s.dodgeWait=.25;return false;
   }
-  let hornCD=0;
+  let hornCD=0,reservesCalled=false,repopulateAt=0;
+  function resetCitadelRaid(){
+    reservesCalled=false;repopulateAt=0;
+    for(const w of CITADEL.workers){
+      resetLife(w);clearEmbeddedProj(w);
+      w.alive=true;w.hp=w.max;w.fleeing=w.escaped=false;
+      w.stIdx=w.stuckT=w.workPhase=0;w.waitT=w.stations[0].dur;
+      w.x=w.homeX;w.z=w.homeZ;
+      w.group.position.set(w.x,heightAt(w.x,w.z),w.z);
+    }
+  }
+  function evacuateWorkers(){
+    const c=CITADEL;
+    for(const w of c.workers){
+      if(!w.alive||w.fleeing||w.escaped)continue;
+      w.fleeing=true;w.route=null;w.stuckT=w.atkAnimT=0;
+      const a=c.gateAng+(Math.random()-.5)*.48;
+      w.fleeX=c.x+Math.sin(a)*(c.r+40);
+      w.fleeZ=c.z+Math.cos(a)*(c.r+40);
+    }
+  }
+  function callReserves(){
+    if(reservesCalled||!warHorn.visible||hornCD<=0)return;
+    reservesCalled=true;
+    for(const s of reserves)s.reclaimT=3;
+  }
+  function updateGarrison(){
+    if(garrison.some(s=>s.alive)||reserves.some(s=>s.alive||s.reclaimT>0))return;
+    const d=dist(S.px,S.pz,CITADEL.x,CITADEL.z);
+    if(d<=CITADEL.r+4)return;
+    // Count a full game day from departure, including sleep. Keep the courtyard empty in view.
+    if(!repopulateAt)repopulateAt=S.time+DAY;
+    if(S.time<repopulateAt||d<80)return;
+    for(const s of garrison){
+      if(s.origPerchY!=null||!["gate","courtyard"].includes(s.guardZone))continue;
+      reviveSavage(s,s.homeX,s.homeZ);
+      s.provokedT=s.investigateT=s.retreatT=s.chargeT=s.waterFleeT=0;
+      s.tx=s.homeX;s.tz=s.homeZ;
+    }
+    resetCitadelRaid();
+  }
   function alarm(source){
     if(!warHorn.visible||hornCD>0||godMode)return;
     Aud.horn();hornCD=40;
+    evacuateWorkers();
     const c=CITADEL;
     for(const s of savages){
       if(s===source||!s.alive||s.wasChasing||s.chase||s.provokedT>0||s.relief||s.recaptureMarch||s.onTower||s.climbMode)continue;
@@ -29410,18 +29475,18 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     q.x=c.gateX;q.z=c.gateZ;q.next=4;
   }
   function muster(s){
-    const c=CITADEL,far=Math.random()<.48;
+    const c=CITADEL;
     let score=-Infinity,bx,bz;
     for(let j=0;j<48;j++){
-      const a=c.gateAng+(Math.random()-.5)*2.3,r=far?96+Math.random()*58:51+Math.random()*36;
+      const a=c.gateAng+(Math.random()-.5)*2.3,r=c.r+30+Math.random()*36;
       const x=c.x+Math.sin(a)*r,z=c.z+Math.cos(a)*r;
       if(Math.hypot(x,z)>RADIUS-10||!walkable(x,z,.64)||dist(x,z,S.px,S.pz)<23)continue;
       const weight=forestDensityAt(x,z)+Math.random()*.18;
       if(weight>score){score=weight;bx=x;bz=z;}
     }
     if(!Number.isFinite(bx)){s.reclaimT=3;return;}
-    const hp=s.max;reviveSavage(s,bx,bz);
-    s.max=s.hp=hp;s.perchY=null;s.recaptureMarch=true;s.stage=0;s.group.position.y=heightAt(bx,bz);
+    reviveSavage(s,bx,bz);
+    s.recaptureMarch=true;s.stage=0;s.provokedT=s.waterFleeT=0;
     s.retreatT=s.investigateT=s.slamWindup=s._losT=s.chargeT=0;s.chargeCd=4;s.tx=s.homeX;s.tz=s.homeZ;
   }
   function march(s,dt){
@@ -29440,14 +29505,16 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     }
     const p=waypointFor(s,s.x,s.z,tx,tz,.54,dt);
     s.marchX=(p?.x??tx)-s.x;s.marchZ=(p?.z??tz)-s.z;
-    s.marchSpeed=s.role==="boss"?4.3:6.8;
+    s.marchSpeed=6.8;
   }
   function reinforcementClock(dt,sleeping=false){
     hornCD=Math.max(0,hornCD-dt);
+    updateGarrison();
     for(const s of savages){
       if(s.search&&(s.search.time-=dt)<=0)s.search=null;
       if(!s.origCitadel)continue;
-      if(!s.alive&&s.reclaimT>0&&(s.reclaimT-=dt)<=0){
+      if(!s.alive&&s.reclaimT>0&&reserves.includes(s)&&(s.reclaimT-=dt)<=0){
+        if(!reservesCalled||!warHorn.visible)continue;
         muster(s);
         if(s.alive&&!sleeping&&dist(S.px,S.pz,CITADEL.x,CITADEL.z)<110&&!savages.some(o=>o!==s&&o.recaptureMarch))say("Reinforcements are moving toward the fortress gate.",3500);
         continue;
@@ -30078,32 +30145,32 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     if(typeof towerLantern!=="undefined"&&towerLantern) towerLantern.intensity=(!S.inBunker&&dist(S.px,S.pz,TOWER.x,TOWER.z)<52 ? (9+Math.sin(elapsed*7)*.35) : 0);
     if(CITADEL.workers){
       const wVis=!S.inBunker&&dCit<=66;
-      for(const w of CITADEL.workers) if(w.group) w.group.visible=wVis;
+      for(const w of CITADEL.workers){
+        if(w.alive&&w.fleeing&&!w.escaped&&(dCit>100||S.inBunker||dist(w.x,w.z,CITADEL.x,CITADEL.z)>CITADEL.r+30)){
+          w.escaped=true;w.poisonT=0;clearEmbeddedProj(w);
+        }
+        w.group.visible=!w.escaped&&(w.alive||w.decayAt>S.time)&&(w.fleeing?(!S.inBunker&&dist(w.x,w.z,S.px,S.pz)<80):wVis);
+      }
     }
     if(CITADEL.weaponPickups){
       const wpVis=!S.inBunker&&dCit<=52;
       for(const wp of CITADEL.weaponPickups) if(wp.group) wp.group.visible=wpVis&&!wp.taken;
     }
-    if(!CITADEL.workers||!CITADEL.workers.length||dCit>80||S.inBunker) return;
+    if(!CITADEL.workers||!CITADEL.workers.length||dCit>100||S.inBunker) return;
     const citadelUnderAttack=!godMode&&savages.some(s=>s.inCitadel&&s.alive&&(s.aggro>0||s.chase));
+    if(citadelUnderAttack)evacuateWorkers();
     for(const w of CITADEL.workers){
-      const dPl=dist(w.x,w.z,S.px,S.pz);
-      if(citadelUnderAttack){
-        if(!w.fleeing){
-          w.fleeing=true;
-          /* Fuge speriat spre marginea opusă / ieșirea din cetate */
-          const awayA=Math.atan2(w.x-S.px, w.z-S.pz)+(Math.random()-.5)*.6;
-          w.fleeX=CITADEL.x+Math.sin(awayA)*(CITADEL.r-3.5);
-          w.fleeZ=CITADEL.z+Math.cos(awayA)*(CITADEL.r-3.5);
+      if(!w.alive){
+        if(w.group.visible&&w.glbActs?.death&&w.deathPose<3){
+          updateRiggedAnim(w,dt,0,true);w.deathPose+=dt;
         }
-      } else if(w.fleeing&&(godMode||dPl>26)){
-        w.fleeing=false;
+        continue;
       }
+      if(w.escaped)continue;
+      const dPl=dist(w.x,w.z,S.px,S.pz);
       let sp=0, lookX=w.x, lookZ=w.z+1, work=null;
       if(w.fleeing){
-        const fx=w.fleeX-w.x, fz=w.fleeZ-w.z, fd=Math.hypot(fx,fz);
-        if(fd>1.2){ sp=4.6; lookX=w.fleeX; lookZ=w.fleeZ; }
-        else { lookX=S.px; lookZ=S.pz; sp=0; }
+        sp=4.6;lookX=w.fleeX;lookZ=w.fleeZ;
       } else {
         const st=w.stations[w.stIdx];
         const tx=st.x-w.x, tz=st.z-w.z, td=Math.hypot(tx,tz);
@@ -30142,7 +30209,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         const [rx,rz]=moveOnGround(w,w.x,w.z,lookX-w.x,lookZ-w.z,sp,dt,.38);
         const moved=Math.hypot(rx-w.x, rz-w.z)/Math.max(dt,.001);
         w.x=rx; w.z=rz;
-        if(moved<0.22||w.stuckT>.55){
+        if(moved<0.22||(!w.fleeing&&w.stuckT>.55)){
           w.stuckT=(w.stuckT||0)+dt;
           w.animSpd*=Math.max(0,1-dt*14);
           if(!w.fleeing&&w.stuckT>0.55){
@@ -30484,12 +30551,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
               s.phase2=true; s.enraged=true; s.slamCd=2.5;
               Aud.roar(s); shake=Math.min(1,shake+.85);
               say("🔥 THE CHIEFTAIN ENTERS RAGE (PHASE 2)! Jump or dodge the shockwave!",5200);
-              for(let gi=0;gi<2;gi++){
-                const ga=Math.random()*Math.PI*2;
-                const gx=CITADEL.x+Math.cos(ga)*8.5, gz=CITADEL.z+Math.sin(ga)*8.5;
-                const guard=savages[baseRoster+gi]||addReserve(gx,gz);
-                if(guard.alive){guard.aggro=18;guard.investigateT=14;guard.lastSeenX=S.px;guard.lastSeenZ=S.pz;}
-              }
             }
             if(isBoss && s.phase2 && !s.stunT){
               s.slamCd=(s.slamCd||0)-dt;
@@ -33082,7 +33143,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
       if(a.poisonT>0)tickVenom(a,realDt);
       if(a.tame&&a.backOff>0){a.backOff-=realDt;if(a.backOff<1e-8)a.backOff=0;}
     }
-    for(const s of savages)if(s.poisonT>0)tickVenom(s,realDt);
+    for(const s of humanTargets)if(s.poisonT>0)tickVenom(s,realDt);
     if(cutRoots.size)renewTrees();
     const phase=(S.time/DAY)%1, e=Math.sin(phase*Math.PI*2), night=e<.05;
     const D=DIFFS[S.diff]||DIFFS.normal;
@@ -35048,8 +35109,9 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
     aiming=false; drawHeld=false; drawPower=0; aimLine.visible=false; aimRing.visible=false; aimBeads.forEach(b=>b.visible=false);
     animals.forEach(a=>{ untame(a); a.carcass=false; a.looted=false; a.burning=false; a.enraged=false; if(a.burnFlame) a.burnFlame.visible=false; a.group.rotation.z=0; reviveAnimal(a); });
 
-    while(savages.length>baseRoster){const extra=savages.pop();scene.remove(extra.group);}
+    resetCitadelRaid();
     savages.forEach(s=>{ s.max=s.max0||14; s.burning=false; s.enraged=false; s.retreatT=0; s.investigateT=0; s.chargeT=0; s.provokedT=0; s.nightHowlCd=0; s.fireStalkT=0; s.fireStalkMax=0; s.fireBoredT=0; s.fireHowlCount=0; s.fireHowlMax=0; s.leaveT=0; if(s.burnFlame) s.burnFlame.visible=false; reviveSavage(s,s.homeX,s.homeZ); if(s.perchY!=null) s.group.position.y=s.perchY; });
+    for(const s of reserves)s.alive=s.group.visible=false;
     shades.forEach(s=>{ s.on=false; s.a=0; s.g.visible=false; });
     climbState=null; activeTower=null; climbPhase=0; walkBlend=0; playerFaceYaw=S.yaw+Math.PI;
     missionCurve=flightKey=null;
@@ -35265,9 +35327,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         for(const list of [d.sv,d.extra?.savages,d.platform?.hostiles])
           if(Array.isArray(list)&&list.length>baseRoster-2)list.splice(baseRoster-2,0,null,null);
       }
-      for(let i=baseRoster;Array.isArray(d.sv)&&i<Math.min(baseRoster+2,d.sv.length);i++){
-        addReserve(CITADEL.x+(i===baseRoster?-8:8),CITADEL.z);
-      }
       (Array.isArray(d.sv)?d.sv:[]).forEach((v,i)=>{
         const s=savages[i]; if(!s||!Array.isArray(v)||!Number.isFinite(v[2])||!Number.isFinite(v[3])) return;
         s.alive=!!v[0];
@@ -35283,7 +35342,6 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         if(s.carcass)s.perchY=d.extra?.savages?.[i]?.[10]??null;
         s.group.visible=s.alive||s.carcass;s.group.position.set(s.x,savageBaseY(s),s.z);
         if(s.carcass&&!s.glbActs?.death)s.group.rotation.z=Math.PI/2;
-        if(!s.alive&&s.origCitadel)s.reclaimT=d.extra?.savages?.[i]?.[6]||600;
       });
       loadWorld(d);
       // Preserve already opened chests and recover keys from pre-key saves.
@@ -35592,7 +35650,7 @@ const pet=()=>animals.find(a=>a.tame&&a.alive);
         <button type="button" id="menuQuitBtn"><span>Quit</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14m0-14L5 19"/></svg></button>
       </div>
       ${hasSave?`<div class="menu-meta">${MODES[savedSlot.S.mode]||MODES[settings.mode]} · ${(DIFFS[savedSlot.S.diff]||DIFFS[settings.diff]).n} · Slot ${settings.slot}${settings.wins?` · ${settings.wins} wins`:""}</div>`:settings.wins?`<div class="menu-meta">${settings.wins} wins</div>`:""}
-      <small class="menu-version">Version: Beta 4.1</small>`;
+      <small class="menu-version">Version: Beta 4.2</small>`;
     if($("continueButton")) $("continueButton").addEventListener("click",()=>startGame(true));
     $("startButton").addEventListener("click",()=>renderMenu("newgame"));
     $("menuSettingsBtn").addEventListener("click",()=>renderMenu("settings"));
